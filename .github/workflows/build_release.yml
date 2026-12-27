@@ -110,52 +110,59 @@ jobs:
           echo "keyAlias=$KEY_ALIAS" >> android/key.properties
           echo "storeFile=release.keystore" >> android/key.properties
 
-      - name: Build release APK (universal, all ABIs)
-        run: flutter build apk --release
+      - name: Build release APKs (split per ABI: armeabi-v7a, arm64-v8a, x86_64)
+        run: flutter build apk --release --split-per-abi
 
       - name: Build signed release AAB (all ABIs)
         run: flutter build appbundle --release
 
-      - name: Verify APK is signed and structurally valid
+      - name: Verify split APKs are signed and structurally valid
         run: |
           APK_DIR=build/app/outputs/flutter-apk
-          APK="$APK_DIR/app-release.apk"
-
-          echo "== APK size =="
-          ls -lh "$APK"
-
-          echo "== Native libraries in APK =="
-          unzip -l "$APK" | grep -E '\.so$' || { echo "ERROR: no native libraries found in APK"; exit 1; }
-
-          echo "== ABI coverage =="
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            unzip -l "$APK" | grep -q "lib/$abi/libflutter.so" \
-              && echo "  ok: $abi" \
-              || echo "  MISSING: $abi"
-          done
-
-          echo "== Signing =="
           APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -1)
           if [ -z "$APKSIGNER" ]; then
             echo "ERROR: apksigner not found"; exit 1
           fi
-          "$APKSIGNER" verify --verbose --print-certs "$APK" || {
-            echo "ERROR: APK signature verification FAILED - do not ship this build"; exit 1;
-          }
 
-          echo "== Zip alignment =="
-          unzip -l "$APK" > /dev/null || { echo "ERROR: APK is a corrupt zip"; exit 1; }
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            APK="$APK_DIR/app-${abi}-release.apk"
+            if [ ! -f "$APK" ]; then
+              echo "ERROR: missing split APK for $abi ($APK)"; exit 1
+            fi
 
-      - name: Rename APKs and AAB with version
+            echo "=== Verifying $abi ==="
+            ls -lh "$APK"
+
+            unzip -l "$APK" | grep -q "lib/$abi/libflutter.so" \
+              && echo "  ok: lib/$abi/libflutter.so present" \
+              || { echo "ERROR: lib/$abi/libflutter.so missing in $APK"; exit 1; }
+
+            "$APKSIGNER" verify --verbose --print-certs "$APK" || {
+              echo "ERROR: APK signature verification FAILED for $abi"; exit 1;
+            }
+
+            unzip -t "$APK" > /dev/null || { echo "ERROR: $APK is a corrupt zip"; exit 1; }
+          done
+
+      - name: Rename split APKs and AAB with version
         run: |
           VERSION=${{ steps.tag.outputs.value }}
           APK_DIR=build/app/outputs/flutter-apk
-          cp "$APK_DIR/app-release.apk" \
-             "$APK_DIR/swavoti-launcher-${VERSION}-universal.apk"
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            cp "$APK_DIR/app-${abi}-release.apk" \
+               "$APK_DIR/swavoti-launcher-${VERSION}-${abi}.apk"
+          done
           cp build/app/outputs/bundle/release/app-release.aab \
              build/app/outputs/bundle/release/swavoti-launcher-${VERSION}.aab
+          (
+            cd "$APK_DIR"
+            sha256sum \
+              "swavoti-launcher-${VERSION}-arm64-v8a.apk" \
+              "swavoti-launcher-${VERSION}-armeabi-v7a.apk" \
+              "swavoti-launcher-${VERSION}-x86_64.apk" > SHA256SUMS.txt
+          )
 
-      - name: Create GitHub Release & upload APK and AAB
+      - name: Create GitHub Release & upload per-ABI APKs and AAB
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.value }}
@@ -165,22 +172,11 @@ jobs:
           body: |
             ## Go Launcher 7 ${{ steps.tag.outputs.value }}
 
-            ### What's New & Fixed
-            - Fixed a huge memory leak. App drawer icons and the Discover news page should now use significantly less RAM on low-end devices.
-            - Switched the scroll physics to native Android clamping so scrolling feels a lot smoother everywhere.
-            - The app drawer background now actually blurs your current wallpaper instead of just using a flat frosted overlay.
-            - Folder icons on the home screen now show a proper 2x2 grid preview of the apps inside them.
-            - Long-pressing the home screen now opens a new paginated card overview for all your workspaces.
-            - The Discover news page swipe transition feels like part of the same page now instead of sliding over the top.
-            - Rewrote the app caching database. It now uses WAL mode and integrity checks to stop the icons from corrupting or disappearing randomly.
-            - Fresh installs will now auto-populate the first 3 workspaces with default apps and a nice wallpaper out of the box.
-
-            ### Known Issues
-            - We still haven't been able to properly diagnose why the widget bottom sheet feels sluggish. We're looking into it.
-
-            ### Install
-            Download and install the universal APK — it works on every device (arm64, 32-bit arm and x86):
-            - `swavoti-launcher-${{ steps.tag.outputs.value }}-universal.apk`
+            ### Install (Choose your device architecture)
+            - **64-bit ARM (most modern phones):** `swavoti-launcher-${{ steps.tag.outputs.value }}-arm64-v8a.apk`
+            - **32-bit ARM (older phones):** `swavoti-launcher-${{ steps.tag.outputs.value }}-armeabi-v7a.apk`
+            - **x86_64 (emulators / x86 tablets):** `swavoti-launcher-${{ steps.tag.outputs.value }}-x86_64.apk`
+            - **Checksums:** `SHA256SUMS.txt`
 
             ### Google Play Store
             Upload `swavoti-launcher-${{ steps.tag.outputs.value }}.aab` below to the Google Play Console.
@@ -189,5 +185,8 @@ jobs:
             > **Warning**: Google Play Protect occasionally flags unknown launchers. You may need to temporarily turn off Play Protect in the Play Store settings to successfully install the app.
           draft: false
           files: |
-            build/app/outputs/flutter-apk/swavoti-launcher-${{ steps.tag.outputs.value }}-universal.apk
+            build/app/outputs/flutter-apk/swavoti-launcher-${{ steps.tag.outputs.value }}-arm64-v8a.apk
+            build/app/outputs/flutter-apk/swavoti-launcher-${{ steps.tag.outputs.value }}-armeabi-v7a.apk
+            build/app/outputs/flutter-apk/swavoti-launcher-${{ steps.tag.outputs.value }}-x86_64.apk
+            build/app/outputs/flutter-apk/SHA256SUMS.txt
             build/app/outputs/bundle/release/swavoti-launcher-${{ steps.tag.outputs.value }}.aab
