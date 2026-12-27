@@ -360,17 +360,32 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WIDGET_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getAllWidgets" -> {
+                    val includePreviews = call.argument<Boolean>("includePreviews") ?: true
                     backgroundExecutor.execute {
                         val widgetList = mutableListOf<Map<String, Any>>()
+                        val appNameCache = HashMap<String, String?>()
                         try {
                             val density = resources.displayMetrics.density.coerceAtLeast(1f)
                             val providers = appWidgetManager.installedProviders
                             if (providers != null) {
                                 for (info in providers) {
+                                    val pkg = info.provider.packageName
                                     val map = mutableMapOf<String, Any>()
-                                    map["providerPackage"] = info.provider.packageName
+                                    map["providerPackage"] = pkg
                                     map["providerClass"] = info.provider.className
                                     map["label"] = info.loadLabel(packageManager)?.toString() ?: "Widget"
+
+                                    val appName = appNameCache.getOrPut(pkg) {
+                                        try {
+                                            val appInfo = packageManager.getApplicationInfo(pkg, 0)
+                                            packageManager.getApplicationLabel(appInfo)?.toString()
+                                        } catch (_: Throwable) {
+                                            null
+                                        }
+                                    }
+                                    if (!appName.isNullOrBlank()) {
+                                        map["appName"] = appName
+                                    }
 
                                     val minWidthDp = kotlin.math.round(info.minWidth / density).toInt().coerceAtLeast(40)
                                     val minHeightDp = kotlin.math.round(info.minHeight / density).toInt().coerceAtLeast(40)
@@ -412,21 +427,50 @@ class MainActivity : FlutterActivity() {
                                     map["resizeVertical"] =
                                         (resizeMode and android.appwidget.AppWidgetProviderInfo.RESIZE_VERTICAL) != 0
 
-                                    val previewImage = try { info.loadPreviewImage(context, 0) } catch (_: Throwable) { null }
-                                    val iconImage = try { info.loadIcon(context, 0) } catch (_: Throwable) { null }
+                                    if (includePreviews) {
+                                        val previewImage = try { info.loadPreviewImage(context, 0) } catch (_: Throwable) { null }
+                                        val iconImage = try { info.loadIcon(context, 0) } catch (_: Throwable) { null }
 
-                                    val drawableToConvert = previewImage ?: iconImage
-                                    if (drawableToConvert != null) {
-                                        try {
-                                            val bytes = drawableToByteArray(drawableToConvert, maxSize = 260)
-                                            map["preview"] = bytes
-                                        } catch (_: Throwable) {}
+                                        val drawableToConvert = previewImage ?: iconImage
+                                        if (drawableToConvert != null) {
+                                            try {
+                                                val bytes = drawableToByteArray(drawableToConvert, maxSize = 260)
+                                                map["preview"] = bytes
+                                            } catch (_: Throwable) {}
+                                        }
                                     }
                                     widgetList.add(map)
                                 }
                             }
                         } catch (_: Throwable) {}
                         Handler(Looper.getMainLooper()).post { result.success(widgetList) }
+                    }
+                }
+                "getWidgetPreviewsForPackage" -> {
+                    val targetPackage = call.argument<String>("packageName") ?: ""
+                    val maxSize = (call.argument<Int>("maxSize") ?: 340).coerceIn(96, 512)
+                    backgroundExecutor.execute {
+                        val previews = mutableMapOf<String, ByteArray>()
+                        try {
+                            if (targetPackage.isNotEmpty()) {
+                                val providers = appWidgetManager.installedProviders
+                                if (providers != null) {
+                                    for (info in providers) {
+                                        if (info.provider.packageName != targetPackage) continue
+                                        val previewImage = try { info.loadPreviewImage(context, 0) } catch (_: Throwable) { null }
+                                        val iconImage = try { info.loadIcon(context, 0) } catch (_: Throwable) { null }
+                                        val drawableToConvert = previewImage ?: iconImage
+                                        if (drawableToConvert != null) {
+                                            try {
+                                                previews[info.provider.className] =
+                                                    drawableToByteArray(drawableToConvert, maxSize = maxSize)
+                                            } catch (_: Throwable) {}
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                        Handler(Looper.getMainLooper()).post { result.success(previews) }
                     }
                 }
                 "allocateWidgetId" -> {
@@ -1225,18 +1269,32 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "openWeatherActivity" -> {
-                    startActivity(Intent(this, WeatherActivity::class.java))
+                    val intent = Intent(this, WeatherActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                    startActivity(intent)
                     result.success(true)
                 }
                 "openHomeSettingsActivity" -> {
                     pendingSubActivityReload = true
-                    startActivity(Intent(this, HomeSettingsActivity::class.java))
+                    val intent = Intent(this, HomeSettingsActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                    startActivity(intent)
                     result.success(true)
                 }
                 "openEditIconsActivity" -> {
                     pendingSubActivityReload = true
-                    startActivity(Intent(this, EditIconsActivity::class.java))
+                    val intent = Intent(this, EditIconsActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                    startActivity(intent)
                     result.success(true)
+                }
+                "getDeviceManufacturer" -> {
+                    val manufacturer = (Build.MANUFACTURER ?: "").trim().lowercase()
+                    val brand = (Build.BRAND ?: "").trim().lowercase()
+                    result.success(if (manufacturer.isNotEmpty()) manufacturer else brand)
                 }
                 "openGoogleLens" -> {
                     val candidates = mutableListOf<Intent>()

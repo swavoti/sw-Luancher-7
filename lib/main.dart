@@ -15,6 +15,7 @@ import 'package:swavoti/screens/weather_page.dart';
 import 'package:swavoti/services/app_database_service.dart';
 import 'package:swavoti/services/launcher_service.dart';
 import 'package:swavoti/services/lightweight_mode.dart';
+import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/widgets/search_widget.dart';
 
 final RouteObserver<ModalRoute<dynamic>> launcherRouteObserver =
@@ -76,7 +77,12 @@ class _SwavotiAppState extends State<SwavotiApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    OemStyleService.instance.addListener(_onOemStyleChanged);
     _hydrate();
+  }
+
+  void _onOemStyleChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -96,6 +102,8 @@ class _SwavotiAppState extends State<SwavotiApp> with WidgetsBindingObserver {
 
       await prefs.reload();
       _prefs = prefs;
+      await OemStyleService.instance.load(prefs: prefs);
+      _dynamicThemingEnabled = prefs.getBool('dynamic_theming_enabled') ?? true;
       LightweightMode.apply(
         prefs.getBool(LightweightMode.preferenceKey) ?? false,
       );
@@ -176,6 +184,7 @@ class _SwavotiAppState extends State<SwavotiApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    OemStyleService.instance.removeListener(_onOemStyleChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -185,6 +194,7 @@ class _SwavotiAppState extends State<SwavotiApp> with WidgetsBindingObserver {
   Future<void> _hydrate() async {
     // SharedPreferences is already warm from the pre-runApp call in main().
     final prefs = await SharedPreferences.getInstance();
+    await OemStyleService.instance.load(prefs: prefs);
     LightweightMode.apply(
       prefs.getBool(LightweightMode.preferenceKey) ?? false,
     );
@@ -230,44 +240,17 @@ class _SwavotiAppState extends State<SwavotiApp> with WidgetsBindingObserver {
 
         lightDynamic = _lightDynamicColor ?? lightDynamic;
         darkDynamic = _darkDynamicColor ?? darkDynamic;
-        if (_dynamicThemingEnabled && lightDynamic != null && darkDynamic != null) {
+        final useDynamic =
+            OemStyleService.instance.allowDynamicColors &&
+            _dynamicThemingEnabled &&
+            lightDynamic != null &&
+            darkDynamic != null;
+        if (useDynamic) {
           lightColorScheme = lightDynamic.harmonized();
           darkColorScheme = darkDynamic.harmonized();
         } else {
-          // Dynamic theming OFF: Crisp clean light theme and true Pure OLED Black for dark mode.
-          lightColorScheme = ColorScheme.fromSeed(
-            seedColor: const Color(0xFF1A73E8),
-            brightness: Brightness.light,
-          ).copyWith(
-            surface: const Color(0xFFF8F9FA),
-            onSurface: const Color(0xFF1F1F1F),
-            surfaceContainerLowest: const Color(0xFFFFFFFF),
-            surfaceContainerLow: const Color(0xFFF1F3F4),
-            surfaceContainer: const Color(0xFFE8EAED),
-            surfaceContainerHigh: const Color(0xFFDADCE0),
-            surfaceContainerHighest: const Color(0xFFBDC1C6),
-            primary: const Color(0xFF1A73E8),
-            onPrimary: Colors.white,
-          );
-          darkColorScheme = ColorScheme.fromSeed(
-            seedColor: Colors.white,
-            brightness: Brightness.dark,
-          ).copyWith(
-            surface: Colors.black,
-            surfaceDim: Colors.black,
-            surfaceBright: const Color(0xFF121212),
-            surfaceContainerLowest: Colors.black,
-            surfaceContainerLow: const Color(0xFF0A0A0A),
-            surfaceContainer: const Color(0xFF121212),
-            surfaceContainerHigh: const Color(0xFF1A1A1A),
-            surfaceContainerHighest: const Color(0xFF242424),
-            onSurface: Colors.white,
-            onSurfaceVariant: const Color(0xFFC4C7C5),
-            primary: Colors.white,
-            onPrimary: Colors.black,
-            outline: const Color(0xFF3C4043),
-            outlineVariant: const Color(0xFF282A2D),
-          );
+          lightColorScheme = OemStyleService.instance.lightColorScheme();
+          darkColorScheme = OemStyleService.instance.darkColorScheme();
         }
 
         final initialRouteName = PlatformDispatcher.instance.defaultRouteName;
@@ -347,7 +330,14 @@ class _SwavotiAppState extends State<SwavotiApp> with WidgetsBindingObserver {
               },
             ),
           ),
-          home: resolveRootHome(),
+          onGenerateInitialRoutes: (String initialRoute) {
+            return <Route<dynamic>>[
+              MaterialPageRoute<void>(
+                settings: RouteSettings(name: initialRouteName),
+                builder: (_) => resolveRootHome(),
+              ),
+            ];
+          },
           debugShowCheckedModeBanner: false,
         );
       },

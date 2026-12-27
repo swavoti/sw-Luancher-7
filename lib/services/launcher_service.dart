@@ -171,29 +171,21 @@ class LauncherService {
       _homeEventChannel.receiveBroadcastStream().map((e) => e.toString());
 
   static List<Map<String, dynamic>>? _cachedWidgets;
+  static Future<List<Map<String, dynamic>>>? _inflightWidgetsFuture;
   static final ValueNotifier<List<LocalMusicTrack>> localTracksNotifier =
       ValueNotifier<List<LocalMusicTrack>>(const []);
   static bool _localTracksLoadedOnce = false;
   static final Map<int, Uint8List?> _localAlbumArtCache = <int, Uint8List?>{};
 
+  static List<Map<String, dynamic>>? get cachedWidgets => _cachedWidgets;
+
   static void replaceCachedWidgets(List<Map<String, dynamic>> widgets) {
     _cachedWidgets = widgets;
   }
 
-  static Future<void> preloadWidgets() async {
+  static Future<void> preloadWidgets({bool includePreviews = false}) async {
     if (_cachedWidgets != null) return;
-    try {
-      final List<dynamic>? widgets = await _widgetChannel.invokeMethod(
-        'getAllWidgets',
-      );
-      if (widgets != null) {
-        _cachedWidgets = widgets
-            .map((w) => Map<String, dynamic>.from(w as Map))
-            .toList();
-      }
-    } catch (e) {
-      debugPrint('Error preloading widgets: $e');
-    }
+    await getAllWidgets(includePreviews: includePreviews);
   }
 
   static Future<bool> isBiometricAvailable() async {
@@ -571,6 +563,18 @@ class LauncherService {
     }
   }
 
+  static Future<String> getDeviceManufacturer() async {
+    try {
+      final result = await _systemChannel.invokeMethod<String>(
+        'getDeviceManufacturer',
+      );
+      return (result ?? '').trim().toLowerCase();
+    } catch (e) {
+      debugPrint('Error getting device manufacturer: $e');
+      return '';
+    }
+  }
+
   static Future<DeviceMemoryInfo> getDeviceMemoryInfo() async {
     final value = await _systemChannel.invokeMapMethod<String, dynamic>(
       'getDeviceMemoryInfo',
@@ -778,22 +782,59 @@ class LauncherService {
   }
 
   // Widget Actions
-  static Future<List<Map<String, dynamic>>> getAllWidgets() async {
+  static Future<List<Map<String, dynamic>>> getAllWidgets({
+    bool includePreviews = true,
+  }) async {
     if (_cachedWidgets != null) return _cachedWidgets!;
-    try {
-      final List<dynamic>? widgets = await _widgetChannel.invokeMethod(
-        'getAllWidgets',
-      );
-      if (widgets != null) {
-        _cachedWidgets = widgets
-            .map((w) => Map<String, dynamic>.from(w as Map))
-            .toList();
-        return _cachedWidgets!;
+    final existing = _inflightWidgetsFuture;
+    if (existing != null) return existing;
+
+    final future = () async {
+      try {
+        final List<dynamic>? widgets = await _widgetChannel.invokeMethod(
+          'getAllWidgets',
+          {'includePreviews': includePreviews},
+        );
+        if (widgets != null) {
+          _cachedWidgets = widgets
+              .map((w) => Map<String, dynamic>.from(w as Map))
+              .toList();
+          return _cachedWidgets!;
+        }
+      } catch (e) {
+        debugPrint('Error getting widgets: $e');
+      } finally {
+        _inflightWidgetsFuture = null;
       }
+      return <Map<String, dynamic>>[];
+    }();
+    _inflightWidgetsFuture = future;
+    return future;
+  }
+
+  static Future<Map<String, Uint8List>> getWidgetPreviewsForPackage(
+    String packageName, {
+    int maxSize = 340,
+  }) async {
+    if (packageName.isEmpty) return const {};
+    try {
+      final result = await _widgetChannel.invokeMapMethod<String, dynamic>(
+        'getWidgetPreviewsForPackage',
+        {'packageName': packageName, 'maxSize': maxSize},
+      );
+      if (result == null) return const {};
+      final previews = <String, Uint8List>{};
+      for (final entry in result.entries) {
+        final val = entry.value;
+        if (val is Uint8List && val.isNotEmpty) {
+          previews[entry.key] = val;
+        }
+      }
+      return previews;
     } catch (e) {
-      debugPrint('Error getting widgets: $e');
+      debugPrint('Error getting widget previews for $packageName: $e');
+      return const {};
     }
-    return [];
   }
 
   static Future<int> allocateWidgetId() async {

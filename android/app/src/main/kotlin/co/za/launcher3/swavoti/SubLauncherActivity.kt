@@ -40,16 +40,30 @@ abstract class SubLauncherActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "openWeatherActivity" -> {
-                        startActivity(Intent(this, WeatherActivity::class.java))
+                        val intent = Intent(this, WeatherActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        }
+                        startActivity(intent)
                         result.success(true)
                     }
                     "openHomeSettingsActivity" -> {
-                        startActivity(Intent(this, HomeSettingsActivity::class.java))
+                        val intent = Intent(this, HomeSettingsActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        }
+                        startActivity(intent)
                         result.success(true)
                     }
                     "openEditIconsActivity" -> {
-                        startActivity(Intent(this, EditIconsActivity::class.java))
+                        val intent = Intent(this, EditIconsActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        }
+                        startActivity(intent)
                         result.success(true)
+                    }
+                    "getDeviceManufacturer" -> {
+                        val manufacturer = (Build.MANUFACTURER ?: "").trim().lowercase()
+                        val brand = (Build.BRAND ?: "").trim().lowercase()
+                        result.success(if (manufacturer.isNotEmpty()) manufacturer else brand)
                     }
                     "isDefaultLauncher" -> {
                         val homeIntent = Intent(Intent.ACTION_MAIN).apply {
