@@ -9,6 +9,7 @@ import 'package:swavoti/services/app_lock_service.dart';
 import 'package:swavoti/screens/app_lock_screen.dart';
 import 'package:swavoti/services/app_database_service.dart';
 import 'package:swavoti/services/lightweight_mode.dart';
+import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/widgets/icon_shape_clipper.dart';
 import 'package:swavoti/widgets/search_widget.dart' show GoogleGLogo;
 import 'package:swavoti/screens/home_settings.dart' show AppDrawerSettingsScreen;
@@ -76,17 +77,31 @@ class AppDrawerState extends State<AppDrawer>
   int _currentPage = 0;
   late final PageController _drawerPageController;
   DateTime? _lastLightweightAppRefresh;
-  String _drawerScrollMode = 'horizontal';
   String? _activeAlphabetLetter;
   Timer? _searchBarLongPressTimer;
   Offset? _searchBarDownPos;
   Timer? _suggestionDebounce;
   List<String> _webSuggestions = [];
+  String _selectedHyperOsCategory = 'All';
+  List<String> _recentPackages = [];
+
+  static const double _drawerIconSize = 60.0;
+  static const double _gridChildAspectRatio = 0.78;
+  static const double _gridMainSpacing = 14.0;
+  static const double _gridCrossSpacing = 8.0;
+  static const List<String> _hyperOsCategories = [
+    'All',
+    'Communication',
+    'Entertainment',
+    'Tools',
+    'Other',
+  ];
 
   @override
   void initState() {
     super.initState();
     _drawerPageController = PageController(initialPage: _currentPage);
+    OemStyleService.instance.addListener(_onOemStyleChanged);
     // If Workspace passed the pre-warmed app cache, mount instantly —
     // zero SQLite cold wait on the very first open.
     final preloaded = widget.preloadedAppCache;
@@ -102,6 +117,11 @@ class AppDrawerState extends State<AppDrawer>
     }
     loadSettings();
     _searchController.addListener(_filterApps);
+  }
+
+  void _onOemStyleChanged() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   Future<void> _syncAppsBackground() async {
@@ -125,6 +145,7 @@ class AppDrawerState extends State<AppDrawer>
 
   @override
   void dispose() {
+    OemStyleService.instance.removeListener(_onOemStyleChanged);
     _searchBarLongPressTimer?.cancel();
     _suggestionDebounce?.cancel();
     _searchController.dispose();
@@ -134,12 +155,16 @@ class AppDrawerState extends State<AppDrawer>
   }
 
   Future<void> _showDrawerSearchMenu(Offset position) async {
-    final cs = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
     final overlaySize = overlay?.size ?? MediaQuery.of(context).size;
     final value = await showMenu<String>(
       context: context,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      color: oem.cardColor(context),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(oem.menuBorderRadius),
+      ),
       position: RelativeRect.fromLTRB(
         position.dx,
         position.dy + 12,
@@ -151,7 +176,7 @@ class AppDrawerState extends State<AppDrawer>
           value: 'drawer_settings',
           child: Row(
             children: [
-              Icon(Icons.tune_rounded, size: 20, color: cs.primary),
+              Icon(Icons.tune_rounded, size: 20, color: accent),
               const SizedBox(width: 12),
               const Text(
                 'Drawer Settings',
@@ -164,7 +189,7 @@ class AppDrawerState extends State<AppDrawer>
           value: 'app_lock',
           child: Row(
             children: [
-              Icon(Icons.lock_outline_rounded, size: 20, color: cs.primary),
+              Icon(Icons.lock_outline_rounded, size: 20, color: accent),
               const SizedBox(width: 12),
               const Text(
                 'App Lock',
@@ -177,7 +202,7 @@ class AppDrawerState extends State<AppDrawer>
           value: 'edit_icons',
           child: Row(
             children: [
-              Icon(Icons.palette_outlined, size: 20, color: cs.primary),
+              Icon(Icons.palette_outlined, size: 20, color: accent),
               const SizedBox(width: 12),
               const Text(
                 'Edit Icons',
@@ -224,9 +249,128 @@ class AppDrawerState extends State<AppDrawer>
         }
         _frostedGlassEnabled = prefs.getBool('frosted_glass_enabled') ?? true;
         _savedWallpaperPath = prefs.getString('saved_wallpaper_path');
-        _drawerScrollMode = prefs.getString('drawer_scroll_mode') ?? 'horizontal';
+        _recentPackages = prefs.getStringList('drawer_recent_apps') ?? [];
       });
     }
+  }
+
+  Future<void> _recordAppLaunch(String packageName) async {
+    final updated = [
+      packageName,
+      ..._recentPackages.where((p) => p != packageName),
+    ].take(8).toList();
+    if (mounted) {
+      setState(() => _recentPackages = updated);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('drawer_recent_apps', updated);
+  }
+
+  static String _categorizeApp(AppInfo app) {
+    final pkg = app.packageName.toLowerCase();
+    final name = app.name.toLowerCase();
+    if (_matchesAny(pkg, name, const [
+      'dialer',
+      'phone',
+      'contacts',
+      'messaging',
+      'mms',
+      'sms',
+      'whatsapp',
+      'telegram',
+      'messenger',
+      'signal',
+      'discord',
+      'slack',
+      'teams',
+      'zoom',
+      'meet',
+      'gmail',
+      'mail',
+      'email',
+      'outlook',
+      'viber',
+      'wechat',
+    ])) {
+      return 'Communication';
+    }
+    if (_matchesAny(pkg, name, const [
+      'youtube',
+      'spotify',
+      'netflix',
+      'primevideo',
+      'disney',
+      'twitch',
+      'tiktok',
+      'instagram',
+      'facebook',
+      'twitter',
+      'reddit',
+      'snapchat',
+      'pinterest',
+      'music',
+      'video',
+      'game',
+      'steam',
+      'soundcloud',
+      'podcast',
+    ])) {
+      return 'Entertainment';
+    }
+    if (_matchesAny(pkg, name, const [
+      'settings',
+      'camera',
+      'gallery',
+      'photos',
+      'calculator',
+      'clock',
+      'alarm',
+      'calendar',
+      'files',
+      'filemanager',
+      'weather',
+      'maps',
+      'compass',
+      'recorder',
+      'notes',
+      'keep',
+      'chrome',
+      'browser',
+      'vending',
+      'drive',
+      'docs',
+      'translate',
+    ])) {
+      return 'Tools';
+    }
+    return 'Other';
+  }
+
+  static bool _matchesAny(String pkg, String name, List<String> keywords) {
+    for (final kw in keywords) {
+      if (pkg.contains(kw) || name.contains(kw)) return true;
+    }
+    return false;
+  }
+
+  List<AppInfo> _getSuggestedApps() {
+    if (_apps.isEmpty) return const [];
+    final byPackage = {for (final a in _apps) a.packageName: a};
+    final result = <AppInfo>[];
+    for (final pkg in _recentPackages) {
+      final app = byPackage[pkg];
+      if (app != null && !result.contains(app)) {
+        result.add(app);
+        if (result.length == 4) return result;
+      }
+    }
+    for (final app in _apps) {
+      if (!result.contains(app)) {
+        result.add(app);
+        if (result.length == 4) break;
+      }
+    }
+    return result;
   }
 
   void clearIconCache() {
@@ -409,105 +553,18 @@ class AppDrawerState extends State<AppDrawer>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final oem = OemStyleService.instance;
+    final style = oem.effectiveStyle;
+    final topRadius = style.isOneUi ? 32.0 : (style.isHyperOs ? 24.0 : 28.0);
+
     final childContent = Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
           child: Column(
             children: [
-              Listener(
-                onPointerDown: (event) {
-                  _searchBarLongPressTimer?.cancel();
-                  _searchBarDownPos = event.position;
-                  _searchBarLongPressTimer = Timer(
-                    const Duration(milliseconds: 800),
-                    () {
-                      if (!mounted) return;
-                      HapticFeedback.mediumImpact();
-                      _showDrawerSearchMenu(event.position);
-                    },
-                  );
-                },
-                onPointerMove: (event) {
-                  final down = _searchBarDownPos;
-                  if (down != null && (event.position - down).distance > 12) {
-                    _searchBarLongPressTimer?.cancel();
-                    _searchBarDownPos = null;
-                  }
-                },
-                onPointerUp: (_) {
-                  _searchBarLongPressTimer?.cancel();
-                  _searchBarDownPos = null;
-                },
-                onPointerCancel: (_) {
-                  _searchBarLongPressTimer?.cancel();
-                  _searchBarDownPos = null;
-                },
-                child: SizedBox(
-                  height: 48,
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: () => FocusScope.of(context).unfocus(),
-                      borderRadius: BorderRadius.circular(28),
-                      child: Ink(
-                        decoration: BoxDecoration(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(28),
-                        ),
-                        child: Row(
-                          children: [
-                            const SizedBox(width: 16),
-                            Icon(
-                              Icons.search_rounded,
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: _searchController,
-                                textAlignVertical: TextAlignVertical.center,
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: Theme.of(context).colorScheme.onSurface,
-                                ),
-                                decoration: InputDecoration(
-                                  hintText: 'Search apps',
-                                  hintStyle: TextStyle(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
-                                    fontSize: 15,
-                                  ),
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                            ),
-                            if (_searchController.text.isNotEmpty)
-                              IconButton(
-                                icon: const Icon(
-                                  Icons.close_rounded,
-                                  size: 18,
-                                ),
-                                onPressed: () => _searchController.clear(),
-                                padding: EdgeInsets.zero,
-                              ),
-                            const SizedBox(width: 8),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
+              _buildOemSearchBar(context, style),
+              const SizedBox(height: 12),
             ],
           ),
         ),
@@ -518,9 +575,11 @@ class AppDrawerState extends State<AppDrawer>
               ? _buildSearchResultsBody(context)
               : _filteredApps.isEmpty
               ? const Center(child: Text('No apps found.'))
-              : (_drawerScrollMode == 'vertical'
-                  ? _buildVerticalAppDrawer(context)
-                  : _buildHorizontalAppDrawer(context)),
+              : switch (style) {
+                  OemStyle.oneUi => _buildOneUiDrawer(context),
+                  OemStyle.hyperOs => _buildHyperOsDrawer(context),
+                  OemStyle.stock => _buildStockDrawer(context),
+                },
         ),
       ],
     );
@@ -528,7 +587,7 @@ class AppDrawerState extends State<AppDrawer>
     return ScrollConfiguration(
       behavior: const StretchScrollBehavior(),
       child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(topRadius)),
         child: Stack(
           children: [
             if (!LightweightMode.isEnabled &&
@@ -541,8 +600,8 @@ class AppDrawerState extends State<AppDrawer>
                 child: RepaintBoundary(
                   child: ImageFiltered(
                     imageFilter: ImageFilter.blur(
-                      sigmaX: 28,
-                      sigmaY: 28,
+                      sigmaX: style.isHyperOs ? 32 : 28,
+                      sigmaY: style.isHyperOs ? 32 : 28,
                       tileMode: TileMode.mirror,
                     ),
                     child: _savedWallpaperPath!.startsWith('assets/')
@@ -570,13 +629,133 @@ class AppDrawerState extends State<AppDrawer>
                 _savedWallpaperPath != null)
               Positioned.fill(
                 child: ColoredBox(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.surface.withValues(alpha: 0.16),
+                  color: Theme.of(context).colorScheme.surface.withValues(
+                    alpha: style.isOneUi ? 0.22 : (style.isHyperOs ? 0.20 : 0.16),
+                  ),
                 ),
               ),
             SafeArea(top: true, child: RepaintBoundary(child: childContent)),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOemSearchBar(BuildContext context, OemStyle style) {
+    final cs = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final double radius;
+    final Color bgColor;
+    final BoxBorder? border;
+    final String hintText;
+
+    switch (style) {
+      case OemStyle.oneUi:
+        radius = 28;
+        bgColor = oem.cardColor(context).withValues(alpha: isDark ? 0.72 : 0.82);
+        border = Border.all(
+          color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.08),
+        );
+        hintText = 'Search';
+        break;
+      case OemStyle.hyperOs:
+        radius = 18;
+        bgColor = oem.cardColor(context).withValues(alpha: isDark ? 0.75 : 0.86);
+        border = Border.all(
+          color: oem.dividerColor(context).withValues(alpha: 0.35),
+        );
+        hintText = 'Search apps';
+        break;
+      case OemStyle.stock:
+        radius = 28;
+        bgColor = cs.surfaceContainerHighest;
+        border = null;
+        hintText = 'Search apps';
+        break;
+    }
+
+    return Listener(
+      onPointerDown: (event) {
+        _searchBarLongPressTimer?.cancel();
+        _searchBarDownPos = event.position;
+        _searchBarLongPressTimer = Timer(
+          const Duration(milliseconds: 800),
+          () {
+            if (!mounted) return;
+            HapticFeedback.mediumImpact();
+            _showDrawerSearchMenu(event.position);
+          },
+        );
+      },
+      onPointerMove: (event) {
+        final down = _searchBarDownPos;
+        if (down != null && (event.position - down).distance > 12) {
+          _searchBarLongPressTimer?.cancel();
+          _searchBarDownPos = null;
+        }
+      },
+      onPointerUp: (_) {
+        _searchBarLongPressTimer?.cancel();
+        _searchBarDownPos = null;
+      },
+      onPointerCancel: (_) {
+        _searchBarLongPressTimer?.cancel();
+        _searchBarDownPos = null;
+      },
+      child: SizedBox(
+        height: 48,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => FocusScope.of(context).unfocus(),
+            borderRadius: BorderRadius.circular(radius),
+            child: Ink(
+              decoration: BoxDecoration(
+                color: bgColor,
+                borderRadius: BorderRadius.circular(radius),
+                border: border,
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(width: 16),
+                  Icon(
+                    Icons.search_rounded,
+                    color: style.isStock
+                        ? cs.onSurfaceVariant
+                        : oem.accentColor(context),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      textAlignVertical: TextAlignVertical.center,
+                      style: TextStyle(fontSize: 15, color: cs.onSurface),
+                      decoration: InputDecoration(
+                        hintText: hintText,
+                        hintStyle: TextStyle(
+                          color: cs.onSurfaceVariant,
+                          fontSize: 15,
+                        ),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
+                  if (_searchController.text.isNotEmpty)
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () => _searchController.clear(),
+                      padding: EdgeInsets.zero,
+                    ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -674,31 +853,184 @@ class AppDrawerState extends State<AppDrawer>
             sliver: SliverGrid.builder(
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 4,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 8,
-                childAspectRatio: 0.82,
+                mainAxisSpacing: _gridMainSpacing,
+                crossAxisSpacing: _gridCrossSpacing,
+                childAspectRatio: _gridChildAspectRatio,
               ),
               itemCount: _filteredApps.length,
               itemBuilder: (context, index) {
-                final app = _filteredApps[index];
-                final notificationCount = _notificationDotsEnabled
-                    ? (widget.notifications[app.packageName] ?? 0)
-                    : 0;
-                return _AppDrawerItem(
-                  key: ValueKey('search_${app.packageName}'),
-                  app: app,
-                  notificationCount: notificationCount,
-                  onCloseDrawer: widget.onClose,
-                  iconShape: _iconShape,
-                  onDragStarted: widget.onDragStarted,
-                  onDragEnded: widget.onDragEnded,
-                  iconGeneration: _iconGeneration,
+                return _buildGridItem(
+                  _filteredApps[index],
+                  keyPrefix: 'search_',
                 );
               },
             ),
           ),
       ],
     );
+  }
+
+  Widget _buildGridItem(AppInfo app, {required String keyPrefix}) {
+    final notificationCount = _notificationDotsEnabled
+        ? (widget.notifications[app.packageName] ?? 0)
+        : 0;
+    return _AppDrawerItem(
+      key: ValueKey('$keyPrefix${app.packageName}'),
+      app: app,
+      notificationCount: notificationCount,
+      onCloseDrawer: widget.onClose,
+      iconShape: _iconShape,
+      onDragStarted: widget.onDragStarted,
+      onDragEnded: widget.onDragEnded,
+      iconGeneration: _iconGeneration,
+      iconSize: _drawerIconSize,
+      onAppLaunched: _recordAppLaunch,
+    );
+  }
+
+  Widget _buildStockDrawer(BuildContext context) {
+    final suggestedApps = _getSuggestedApps();
+    final cs = Theme.of(context).colorScheme;
+
+    return Column(
+      children: [
+        if (suggestedApps.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 12, 10, 8),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHigh.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Row(
+                children: suggestedApps
+                    .map(
+                      (app) => Expanded(
+                        child: _buildGridItem(app, keyPrefix: 'suggested_'),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+          ),
+        Expanded(child: _buildVerticalAppDrawer(context)),
+      ],
+    );
+  }
+
+  Widget _buildHyperOsDrawer(BuildContext context) {
+    final oem = OemStyleService.instance;
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = oem.accentColor(context);
+
+    final categoryApps = _selectedHyperOsCategory == 'All'
+        ? _filteredApps
+        : _filteredApps
+            .where((app) => _categorizeApp(app) == _selectedHyperOsCategory)
+            .toList();
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 40,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: _hyperOsCategories.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (context, index) {
+              final category = _hyperOsCategories[index];
+              final isSelected = _selectedHyperOsCategory == category;
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _selectedHyperOsCategory = category);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? accent
+                        : oem.cardColor(context).withValues(
+                            alpha: isDark ? 0.65 : 0.82,
+                          ),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: isSelected
+                          ? accent
+                          : oem.dividerColor(context).withValues(alpha: 0.35),
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    category,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight:
+                          isSelected ? FontWeight.w600 : FontWeight.w500,
+                      color: isSelected ? Colors.white : cs.onSurface,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(oem.cardBorderRadius),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: oem.cardColor(context).withValues(
+                    alpha: isDark ? 0.54 : 0.68,
+                  ),
+                  borderRadius: BorderRadius.circular(oem.cardBorderRadius),
+                  border: Border.all(
+                    color: oem.dividerColor(context).withValues(alpha: 0.30),
+                  ),
+                ),
+                child: categoryApps.isEmpty
+                    ? const Center(child: Text('No apps in this category.'))
+                    : GridView.builder(
+                        controller: widget.scrollController,
+                        physics: const AlwaysScrollableScrollPhysics(
+                          parent: ClampingScrollPhysics(),
+                        ),
+                        padding: const EdgeInsets.fromLTRB(12, 16, 12, 24),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 4,
+                          mainAxisSpacing: _gridMainSpacing,
+                          crossAxisSpacing: _gridCrossSpacing,
+                          childAspectRatio: _gridChildAspectRatio,
+                        ),
+                        itemCount: categoryApps.length,
+                        itemBuilder: (context, index) {
+                          return _buildGridItem(
+                            categoryApps[index],
+                            keyPrefix: 'hyper_',
+                          );
+                        },
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOneUiDrawer(BuildContext context) {
+    return _buildHorizontalAppDrawer(context, oneUiSurface: true);
   }
 
   Widget _buildVerticalAppDrawer(BuildContext context) {
@@ -720,9 +1052,9 @@ class AppDrawerState extends State<AppDrawer>
     return LayoutBuilder(
       builder: (context, constraints) {
         final gridWidth = constraints.maxWidth - 44;
-        final cellWidth = (gridWidth - (3 * 8)) / 4;
-        final cellHeight = cellWidth / 0.82;
-        final rowHeight = cellHeight + 12;
+        final cellWidth = (gridWidth - (3 * _gridCrossSpacing)) / 4;
+        final cellHeight = cellWidth / _gridChildAspectRatio;
+        final rowHeight = cellHeight + _gridMainSpacing;
 
         return Stack(
           children: [
@@ -734,28 +1066,18 @@ class AppDrawerState extends State<AppDrawer>
                 physics: const AlwaysScrollableScrollPhysics(
                   parent: ClampingScrollPhysics(),
                 ),
-                padding: const EdgeInsets.fromLTRB(16, 0, 36, 28),
+                padding: const EdgeInsets.fromLTRB(16, 4, 36, 28),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 4,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 0.82,
+                  mainAxisSpacing: _gridMainSpacing,
+                  crossAxisSpacing: _gridCrossSpacing,
+                  childAspectRatio: _gridChildAspectRatio,
                 ),
                 itemCount: gridApps.length,
                 itemBuilder: (context, index) {
-                  final app = gridApps[index];
-                  final notificationCount = _notificationDotsEnabled
-                      ? (widget.notifications[app.packageName] ?? 0)
-                      : 0;
-                  return _AppDrawerItem(
-                    key: ValueKey('vert_${app.packageName}'),
-                    app: app,
-                    notificationCount: notificationCount,
-                    onCloseDrawer: widget.onClose,
-                    iconShape: _iconShape,
-                    onDragStarted: widget.onDragStarted,
-                    onDragEnded: widget.onDragEnded,
-                    iconGeneration: _iconGeneration,
+                  return _buildGridItem(
+                    gridApps[index],
+                    keyPrefix: 'vert_',
                   );
                 },
               ),
@@ -835,14 +1157,22 @@ class AppDrawerState extends State<AppDrawer>
     );
   }
 
-  Widget _buildHorizontalAppDrawer(BuildContext context) {
+  Widget _buildHorizontalAppDrawer(
+    BuildContext context, {
+    bool oneUiSurface = false,
+  }) {
+    final oem = OemStyleService.instance;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = oem.accentColor(context);
+
     return LayoutBuilder(
       builder: (context, constraints) {
-        final gridWidth = constraints.maxWidth - 32;
-        final cellWidth = (gridWidth - (3 * 8)) / 4;
-        final cellHeight = cellWidth / 0.82;
-        final rowHeight = cellHeight + 12;
-        final totalHeight = MediaQuery.sizeOf(context).height - 160;
+        final horizontalMargin = oneUiSurface ? 24.0 : 0.0;
+        final gridWidth = constraints.maxWidth - 32 - horizontalMargin;
+        final cellWidth = (gridWidth - (3 * _gridCrossSpacing)) / 4;
+        final cellHeight = cellWidth / _gridChildAspectRatio;
+        final rowHeight = cellHeight + _gridMainSpacing;
+        final totalHeight = constraints.maxHeight - (oneUiSurface ? 60 : 40);
         final rows = (totalHeight / rowHeight).floor().clamp(1, 10);
         final itemsPerPage = rows * 4;
 
@@ -851,58 +1181,81 @@ class AppDrawerState extends State<AppDrawer>
 
         final pages = (gridApps.length / itemsPerPage).ceil();
 
+        final pageView = ScrollConfiguration(
+          behavior: const StretchScrollBehavior(),
+          child: PageView.builder(
+            controller: _drawerPageController,
+            physics: const SmoothCarouselScrollPhysics(
+              parent: ClampingScrollPhysics(),
+            ),
+            itemCount: pages,
+            onPageChanged: (page) {
+              _currentPage = page;
+              _pageNotifier.value = page;
+              _prefetchPage(gridApps, itemsPerPage, page);
+              _prefetchPage(gridApps, itemsPerPage, page + 1);
+              if (page > 0) {
+                _prefetchPage(gridApps, itemsPerPage, page - 1);
+              }
+            },
+            itemBuilder: (context, pageIndex) {
+              if (pageIndex == 0) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) {
+                    _prefetchPage(gridApps, itemsPerPage, 0);
+                    if (pages > 1) {
+                      _prefetchPage(gridApps, itemsPerPage, 1);
+                    }
+                  }
+                });
+              }
+              final start = pageIndex * itemsPerPage;
+              final end = (start + itemsPerPage).clamp(
+                0,
+                gridApps.length,
+              );
+              final pageApps = gridApps.sublist(start, end);
+
+              return _AppDrawerGridPage(
+                key: ValueKey('drawer_page_$pageIndex'),
+                apps: pageApps,
+                iconShape: _iconShape,
+                notificationDotsEnabled: _notificationDotsEnabled,
+                notifications: widget.notifications,
+                onCloseDrawer: widget.onClose,
+                onDragStarted: widget.onDragStarted,
+                onDragEnded: widget.onDragEnded,
+                iconGeneration: _iconGeneration,
+                iconSize: _drawerIconSize,
+                onAppLaunched: _recordAppLaunch,
+              );
+            },
+          ),
+        );
+
         return Column(
           children: [
             Expanded(
-              child: ScrollConfiguration(
-                behavior: const StretchScrollBehavior(),
-                child: PageView.builder(
-                  controller: _drawerPageController,
-                  physics: const SmoothCarouselScrollPhysics(
-                    parent: ClampingScrollPhysics(),
-                  ),
-                  itemCount: pages,
-                  onPageChanged: (page) {
-                    _currentPage = page;
-                    _pageNotifier.value = page;
-                    _prefetchPage(gridApps, itemsPerPage, page);
-                    _prefetchPage(gridApps, itemsPerPage, page + 1);
-                    if (page > 0) {
-                      _prefetchPage(gridApps, itemsPerPage, page - 1);
-                    }
-                  },
-                  itemBuilder: (context, pageIndex) {
-                    if (pageIndex == 0) {
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted) {
-                          _prefetchPage(gridApps, itemsPerPage, 0);
-                          if (pages > 1) {
-                            _prefetchPage(gridApps, itemsPerPage, 1);
-                          }
-                        }
-                      });
-                    }
-                    final start = pageIndex * itemsPerPage;
-                    final end = (start + itemsPerPage).clamp(
-                      0,
-                      gridApps.length,
-                    );
-                    final pageApps = gridApps.sublist(start, end);
-
-                    return _AppDrawerGridPage(
-                      key: ValueKey('drawer_page_$pageIndex'),
-                      apps: pageApps,
-                      iconShape: _iconShape,
-                      notificationDotsEnabled: _notificationDotsEnabled,
-                      notifications: widget.notifications,
-                      onCloseDrawer: widget.onClose,
-                      onDragStarted: widget.onDragStarted,
-                      onDragEnded: widget.onDragEnded,
-                      iconGeneration: _iconGeneration,
-                    );
-                  },
-                ),
-              ),
+              child: oneUiSurface
+                  ? Container(
+                      margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                      padding: const EdgeInsets.only(top: 12),
+                      decoration: BoxDecoration(
+                        color: oem.cardColor(context).withValues(
+                          alpha: isDark ? 0.44 : 0.60,
+                        ),
+                        borderRadius: BorderRadius.circular(
+                          oem.cardBorderRadius + 4,
+                        ),
+                        border: Border.all(
+                          color: oem.dividerColor(context).withValues(
+                            alpha: 0.24,
+                          ),
+                        ),
+                      ),
+                      child: pageView,
+                    )
+                  : pageView,
             ),
             if (pages > 1)
               Padding(
@@ -913,18 +1266,20 @@ class AppDrawerState extends State<AppDrawer>
                     return Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: List.generate(pages, (index) {
-                        return Container(
+                        final isActive = currentPage == index;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
                           margin: const EdgeInsets.symmetric(horizontal: 4),
-                          width: 6,
+                          width: oneUiSurface && isActive ? 16 : 6,
                           height: 6,
                           decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: currentPage == index
-                                ? Theme.of(context).colorScheme.primary
+                            borderRadius: BorderRadius.circular(3),
+                            color: isActive
+                                ? accent
                                 : Theme.of(context)
                                     .colorScheme
                                     .onSurface
-                                    .withValues(alpha: 0.2),
+                                    .withValues(alpha: 0.24),
                           ),
                         );
                       }),
@@ -950,6 +1305,8 @@ class _AppDrawerGridPage extends StatefulWidget {
   final void Function(String packageName)? onDragStarted;
   final VoidCallback? onDragEnded;
   final int iconGeneration;
+  final double iconSize;
+  final void Function(String packageName)? onAppLaunched;
 
   const _AppDrawerGridPage({
     super.key,
@@ -961,6 +1318,8 @@ class _AppDrawerGridPage extends StatefulWidget {
     this.onDragStarted,
     this.onDragEnded,
     required this.iconGeneration,
+    required this.iconSize,
+    this.onAppLaunched,
   });
 
   @override
@@ -980,9 +1339,9 @@ class _AppDrawerGridPageState extends State<_AppDrawerGridPage>
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 4,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 8,
-        childAspectRatio: 0.82,
+        mainAxisSpacing: AppDrawerState._gridMainSpacing,
+        crossAxisSpacing: AppDrawerState._gridCrossSpacing,
+        childAspectRatio: AppDrawerState._gridChildAspectRatio,
       ),
       itemCount: widget.apps.length,
       itemBuilder: (context, index) {
@@ -999,6 +1358,8 @@ class _AppDrawerGridPageState extends State<_AppDrawerGridPage>
           onDragStarted: widget.onDragStarted,
           onDragEnded: widget.onDragEnded,
           iconGeneration: widget.iconGeneration,
+          iconSize: widget.iconSize,
+          onAppLaunched: widget.onAppLaunched,
         );
       },
     );
@@ -1015,6 +1376,8 @@ class _AppDrawerItem extends StatefulWidget {
   final void Function(String packageName)? onDragStarted;
   final VoidCallback? onDragEnded;
   final int iconGeneration;
+  final double iconSize;
+  final void Function(String packageName)? onAppLaunched;
 
   const _AppDrawerItem({
     super.key,
@@ -1025,6 +1388,8 @@ class _AppDrawerItem extends StatefulWidget {
     this.onDragStarted,
     this.onDragEnded,
     required this.iconGeneration,
+    this.iconSize = 60.0,
+    this.onAppLaunched,
   });
 
   @override
@@ -1107,20 +1472,74 @@ class _AppDrawerItemState extends State<_AppDrawerItem>
 
   void _showContextMenu(BuildContext context) {
     final app = widget.app;
+    final oem = OemStyleService.instance;
+    final style = oem.effectiveStyle;
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final cs = Theme.of(ctx).colorScheme;
-        return Container(
-          decoration: BoxDecoration(
-            color: cs.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 8),
+        final accent = oem.accentColor(ctx);
+        final menuRadius = oem.menuBorderRadius;
+
+        Widget buildActionRow({
+          required IconData icon,
+          required Color iconColor,
+          required String label,
+          Color? textColor,
+          required VoidCallback onTap,
+        }) {
+          if (style.isStock) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              child: ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                leading: Icon(icon, color: iconColor),
+                title: Text(
+                  label,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w500,
+                    color: textColor ?? cs.onSurface,
+                  ),
+                ),
+                onTap: onTap,
+              ),
+            );
+          }
+          return InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(style.isOneUi ? 16 : 12),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: style.isOneUi ? 14 : 12,
+              ),
+              child: Row(
+                children: [
+                  Icon(icon, size: 22, color: iconColor),
+                  const SizedBox(width: 14),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: style.isOneUi ? 15.5 : 15,
+                      fontWeight: FontWeight.w500,
+                      color: textColor ?? cs.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        final content = Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (style.isStock) ...[
+              const SizedBox(height: 10),
               Container(
                 width: 36,
                 height: 4,
@@ -1129,71 +1548,117 @@ class _AppDrawerItemState extends State<_AppDrawerItem>
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              const SizedBox(height: 20),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Row(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: _icon != null
-                          ? Image.memory(
-                              _icon!,
-                              width: 40,
-                              height: 40,
-                              fit: BoxFit.cover,
-                              cacheWidth: 120,
-                            )
-                          : _AppPlaceholder(
-                              name: app.name,
-                              size: 40,
-                            ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        app.name,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                          color: cs.onSurface,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+              const SizedBox(height: 16),
+            ] else
+              const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(
+                children: [
+                  IconShapeClipper(
+                    shape: widget.iconShape,
+                    size: 44,
+                    child: _icon != null
+                        ? Image.memory(
+                            _icon!,
+                            width: 44,
+                            height: 44,
+                            fit: BoxFit.cover,
+                            cacheWidth: 132,
+                          )
+                        : _AppPlaceholder(name: app.name, size: 44),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      app.name,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                        color: cs.onSurface,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Divider(height: 1, color: oem.dividerColor(ctx)),
+            const SizedBox(height: 6),
+            buildActionRow(
+              icon: Icons.launch_rounded,
+              iconColor: accent,
+              label: 'Open',
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onAppLaunched?.call(app.packageName);
+                AppLockService.launchApp(context, app.packageName);
+              },
+            ),
+            buildActionRow(
+              icon: Icons.info_outline_rounded,
+              iconColor: accent,
+              label: 'App Info',
+              onTap: () {
+                Navigator.pop(ctx);
+                LauncherService.openAppInfo(app.packageName);
+              },
+            ),
+            buildActionRow(
+              icon: Icons.delete_outline_rounded,
+              iconColor: cs.error,
+              label: 'Uninstall',
+              textColor: cs.error,
+              onTap: () {
+                Navigator.pop(ctx);
+                LauncherService.uninstallApp(app.packageName);
+              },
+            ),
+            SizedBox(height: style.isStock ? 14 : 10),
+          ],
+        );
+
+        if (style.isHyperOs) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(menuRadius),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                  child: Container(
+                    decoration: oem.contextMenuDecoration(ctx),
+                    child: content,
+                  ),
                 ),
               ),
-              const SizedBox(height: 16),
-              const Divider(height: 1),
-              ListTile(
-                leading: Icon(Icons.launch_rounded, color: cs.primary),
-                title: const Text('Open'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  AppLockService.launchApp(context, app.packageName);
-                },
+            ),
+          );
+        }
+
+        if (style.isOneUi) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              child: Container(
+                decoration: oem.contextMenuDecoration(ctx),
+                child: content,
               ),
-              ListTile(
-                leading: Icon(Icons.info_outline_rounded, color: cs.primary),
-                title: const Text('App Info'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  LauncherService.openAppInfo(app.packageName);
-                },
-              ),
-              ListTile(
-                leading: Icon(Icons.delete_outline_rounded, color: cs.error),
-                title: Text('Uninstall', style: TextStyle(color: cs.error)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  LauncherService.uninstallApp(app.packageName);
-                },
-              ),
-              const SizedBox(height: 8),
-            ],
+            ),
+          );
+        }
+
+        // Stock Material 3 bottom sheet
+        return Container(
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerLow,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(menuRadius),
+            ),
           ),
+          child: SafeArea(top: false, child: content),
         );
       },
     );
@@ -1205,6 +1670,9 @@ class _AppDrawerItemState extends State<_AppDrawerItem>
     final cs = Theme.of(context).colorScheme;
     final app = widget.app;
     final icon = _icon ?? AppDatabaseService.getCachedIcon(app.packageName);
+    final iconSize = widget.iconSize;
+    final cachePx = (iconSize * 3).round();
+    final feedbackSize = iconSize + 6;
     final appItemData = _WorkspaceItemData(
       packageName: app.packageName,
       label: app.name,
@@ -1235,22 +1703,22 @@ class _AppDrawerItemState extends State<_AppDrawerItem>
             children: [
               IconShapeClipper(
                 shape: widget.iconShape,
-                size: 56,
+                size: feedbackSize,
                 child: icon != null
                     ? Image.memory(
                         icon,
-                        width: 56,
-                        height: 56,
+                        width: feedbackSize,
+                        height: feedbackSize,
                         fit: BoxFit.cover,
-                        cacheWidth: 168,
+                        cacheWidth: (feedbackSize * 3).round(),
                         gaplessPlayback: true,
                       )
                     : _AppPlaceholder(
                         name: app.name,
-                        size: 56,
+                        size: feedbackSize,
                       ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               Text(
                 app.name,
                 style: const TextStyle(
@@ -1270,26 +1738,26 @@ class _AppDrawerItemState extends State<_AppDrawerItem>
           children: [
             IconShapeClipper(
               shape: widget.iconShape,
-              size: 48,
+              size: iconSize,
               child: icon != null
                   ? Image.memory(
                       icon,
-                      width: 48,
-                      height: 48,
-                      cacheWidth: 144,
+                      width: iconSize,
+                      height: iconSize,
+                      cacheWidth: cachePx,
                       gaplessPlayback: true,
                     )
                   : _AppPlaceholder(
                       name: app.name,
-                      size: 48,
+                      size: iconSize,
                     ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Text(
               app.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 11),
+              style: const TextStyle(fontSize: 12),
             ),
           ],
         ),
@@ -1302,6 +1770,7 @@ class _AppDrawerItemState extends State<_AppDrawerItem>
           final bounds = (renderBox != null && renderBox.hasSize)
               ? (renderBox.localToGlobal(Offset.zero) & renderBox.size)
               : null;
+          widget.onAppLaunched?.call(app.packageName);
           widget.onCloseDrawer();
           AppLockService.launchApp(
             context,
@@ -1321,25 +1790,25 @@ class _AppDrawerItemState extends State<_AppDrawerItem>
               children: [
                 SizedBox(
                   key: _iconBoxKey,
-                  width: 48,
-                  height: 48,
+                  width: iconSize,
+                  height: iconSize,
                   child: IconShapeClipper(
                     shape: widget.iconShape,
-                    size: 48,
+                    size: iconSize,
                     child: icon != null
                         ? Image.memory(
                             icon,
                             key: ValueKey('icon_${app.packageName}'),
-                            width: 48,
-                            height: 48,
+                            width: iconSize,
+                            height: iconSize,
                             fit: BoxFit.cover,
-                            cacheWidth: 144,
+                            cacheWidth: cachePx,
                             gaplessPlayback: true,
                           )
                         : _AppPlaceholder(
                             key: ValueKey('placeholder_${app.packageName}'),
                             name: app.name,
-                            size: 48,
+                            size: iconSize,
                           ),
                   ),
                 ),
@@ -1370,13 +1839,13 @@ class _AppDrawerItemState extends State<_AppDrawerItem>
                   ),
               ],
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Text(
               app.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 11),
+              style: const TextStyle(fontSize: 12),
             ),
           ],
         ),
