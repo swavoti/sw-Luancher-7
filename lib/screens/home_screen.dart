@@ -8,6 +8,7 @@ import 'package:installed_apps/installed_apps.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:swavoti/services/launcher_service.dart';
 import 'package:swavoti/services/navigation_settings_service.dart';
+import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/services/app_lock_service.dart';
 import 'package:swavoti/screens/widget_bottomsheet.dart';
 import 'package:swavoti/widgets/icon_shape_clipper.dart';
@@ -118,6 +119,7 @@ class HomeScreenState extends State<HomeScreen>
     );
     _applyNavEnterSpec();
     NavigationSettingsService.instance.addListener(_onNavSettingsChanged);
+    OemStyleService.instance.addListener(_onOemStyleChanged);
     unawaited(NavigationSettingsService.instance.load());
 
     _homeEventsSubscription = LauncherService.homeEventsStream.listen((event) {
@@ -144,8 +146,8 @@ class HomeScreenState extends State<HomeScreen>
     // Defer any work that touches platform channels until after the first
     // frame is fully painted.
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(WidgetHostController.instance.preloadCatalog());
       if (!LightweightMode.isEnabled) {
-        unawaited(WidgetHostController.instance.getBudgetedCatalog());
         _preloadSplitScreenApps();
       } else {
         // Lightweight mode: skip the full app list, but still warm the
@@ -311,6 +313,12 @@ class HomeScreenState extends State<HomeScreen>
     return filtered;
   }
 
+  void _onOemStyleChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
   void _onNavSettingsChanged() {
     if (mounted) {
       _applyNavEnterSpec();
@@ -336,6 +344,7 @@ class HomeScreenState extends State<HomeScreen>
   @override
   void dispose() {
     NavigationSettingsService.instance.removeListener(_onNavSettingsChanged);
+    OemStyleService.instance.removeListener(_onOemStyleChanged);
     launcherRouteObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
     _workspaceController.removeListener(_onWorkspaceScroll);
@@ -440,35 +449,46 @@ class HomeScreenState extends State<HomeScreen>
         );
       }
 
-      // Page 0: Double Stacked Time/Weather Widget
-      if (prefs.getBool('show_time_weather') ?? true) {
-        loadedItems.add(
-          LauncherItem(
-            id: 'time_weather_default',
-            type: 'time_weather_widget',
-            packageName: '',
-            label: 'Time & Weather',
-            x: 1,
-            y: 0,
-            spanX: 2,
-            spanY: 2,
-            page: 0,
-          ),
-        );
+      // Page 0: Google Search widget at top (x: 0, y: 0, spanX: 4, spanY: 1)
+      loadedItems.add(
+        LauncherItem(
+          id: 'p0_search_widget',
+          type: 'search_widget',
+          packageName: '',
+          label: 'Search',
+          x: 0,
+          y: 0,
+          spanX: _columns.clamp(1, 4),
+          spanY: 1,
+          page: 0,
+        ),
+      );
+
+      // Page 0: 7 removable items below the search widget
+      final page0Items = _buildDefaultPage0Items();
+      for (int i = 0; i < page0Items.length; i++) {
+        final item = page0Items[i];
+        item.x = i % _columns;
+        item.y = 1 + (i ~/ _columns);
+        item.page = 0;
+        loadedItems.add(item);
       }
 
       // Page 1: 4 real user apps from the actual device, placed in a clean
-      // left-to-right row. Excludes dock apps and system-only packages.
-      final dockPackages = {
+      // left-to-right row. Excludes dock apps, Page 0 apps, and system-only packages.
+      final excludedPackages = {
         'com.google.android.dialer',
         'com.google.android.apps.messaging',
         'com.android.chrome',
         'com.google.android.youtube',
+        ...page0Items
+            .where((i) => i.type == 'app' && i.packageName.isNotEmpty)
+            .map((i) => i.packageName),
       };
       final userApps = widget.appCache.values
           .where(
             (app) =>
-                !dockPackages.contains(app.packageName) &&
+                !excludedPackages.contains(app.packageName) &&
                 !app.packageName.startsWith('android') &&
                 app.packageName != 'co.za.launcher3.swavoti',
           )
@@ -533,15 +553,216 @@ class HomeScreenState extends State<HomeScreen>
       }
     }
 
-    final hadLegacySearch = loadedItems.any((i) => i.type == 'search_widget');
-    if (hadLegacySearch) {
-      loadedItems.removeWhere((i) => i.type == 'search_widget');
-    }
-
     _items = loadedItems;
-    if (migratedTimeWidget || hadLegacySearch) {
+    if (migratedTimeWidget) {
       _saveItems();
     }
+  }
+
+  List<LauncherItem> _buildDefaultPage0Items() {
+    final cache = widget.appCache;
+    final items = <LauncherItem>[];
+    final usedPackages = <String>{};
+
+    bool isGoogleApp(String pkg) {
+      return pkg.startsWith('com.google.') ||
+          pkg == 'com.android.vending' ||
+          pkg == 'com.android.chrome';
+    }
+
+    // (a) 1 Google folder containing all installed Google apps
+    final googleApps = cache.values
+        .where((app) => isGoogleApp(app.packageName))
+        .toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    items.add(
+      LauncherItem(
+        id: 'p0_google_folder',
+        type: 'folder',
+        packageName: '',
+        label: 'Google',
+        x: 0,
+        y: 1,
+        page: 0,
+        folderApps: googleApps.map((a) => a.packageName).toList(),
+      ),
+    );
+
+    AppInfo? pickApp(
+      List<String> preferredPackages,
+      bool Function(AppInfo app) fallbackMatcher,
+    ) {
+      for (final pkg in preferredPackages) {
+        final app = cache[pkg];
+        if (app != null && !usedPackages.contains(pkg)) {
+          return app;
+        }
+      }
+      final candidates = cache.values
+          .where(
+            (app) =>
+                !usedPackages.contains(app.packageName) &&
+                app.packageName != 'co.za.launcher3.swavoti' &&
+                fallbackMatcher(app),
+          )
+          .toList()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      return candidates.firstOrNull;
+    }
+
+    void addAppItem(String id, AppInfo app) {
+      usedPackages.add(app.packageName);
+      items.add(
+        LauncherItem(
+          id: id,
+          type: 'app',
+          packageName: app.packageName,
+          label: app.name,
+          x: 0,
+          y: 1,
+          page: 0,
+        ),
+      );
+    }
+
+    // (b) Play Store if installed
+    final playStore = cache['com.android.vending'];
+    if (playStore != null) {
+      addAppItem('p0_play_store', playStore);
+    }
+
+    // (c) OEM Phone app
+    final phoneApp = pickApp(
+      const [
+        'com.samsung.android.dialer',
+        'com.miui.dialer',
+        'com.google.android.dialer',
+        'com.android.dialer',
+        'com.oneplus.dialer',
+        'com.oplus.dialer',
+        'com.coloros.dialer',
+        'com.asus.dialer',
+      ],
+      (app) {
+        final pkg = app.packageName.toLowerCase();
+        final name = app.name.toLowerCase();
+        return pkg.contains('dialer') ||
+            pkg.contains('phone') ||
+            name == 'phone';
+      },
+    );
+    if (phoneApp != null) {
+      addAppItem('p0_oem_phone', phoneApp);
+    }
+
+    // (c) 4 OEM apps: Camera, Gallery/Photos, Messages, Browser/Settings/Clock
+    final oemCategories = <(String, List<String>, bool Function(AppInfo))>[
+      (
+        'p0_oem_camera',
+        const [
+          'com.sec.android.app.camera',
+          'com.miui.camera',
+          'com.google.android.GoogleCamera',
+          'com.android.camera',
+          'com.android.camera2',
+          'com.oplus.camera',
+          'com.oneplus.camera',
+          'com.motorola.camera3',
+          'com.sonyericsson.android.camera',
+        ],
+        (app) {
+          final pkg = app.packageName.toLowerCase();
+          final name = app.name.toLowerCase();
+          return pkg.contains('camera') || name == 'camera';
+        },
+      ),
+      (
+        'p0_oem_gallery',
+        const [
+          'com.sec.android.gallery3d',
+          'com.miui.gallery',
+          'com.google.android.apps.photos',
+          'com.coloros.gallery3d',
+          'com.oneplus.gallery',
+          'com.android.gallery3d',
+        ],
+        (app) {
+          final pkg = app.packageName.toLowerCase();
+          final name = app.name.toLowerCase();
+          return pkg.contains('gallery') ||
+              pkg.contains('photos') ||
+              name == 'gallery' ||
+              name == 'photos';
+        },
+      ),
+      (
+        'p0_oem_messages',
+        const [
+          'com.samsung.android.messaging',
+          'com.miui.mms',
+          'com.google.android.apps.messaging',
+          'com.android.mms',
+          'com.android.messaging',
+        ],
+        (app) {
+          final pkg = app.packageName.toLowerCase();
+          final name = app.name.toLowerCase();
+          return pkg.contains('messaging') ||
+              pkg.contains('.mms') ||
+              name == 'messages';
+        },
+      ),
+      (
+        'p0_oem_browser_or_settings',
+        const [
+          'com.sec.android.app.sbrowser',
+          'com.mi.globalbrowser',
+          'com.android.browser',
+          'com.android.chrome',
+          'com.android.settings',
+          'com.sec.android.app.clockpackage',
+          'com.google.android.deskclock',
+          'com.android.deskclock',
+        ],
+        (app) {
+          final pkg = app.packageName.toLowerCase();
+          final name = app.name.toLowerCase();
+          return pkg.contains('browser') ||
+              pkg.contains('settings') ||
+              pkg.contains('clock') ||
+              name == 'settings' ||
+              name == 'clock';
+        },
+      ),
+    ];
+
+    for (final (id, preferred, matcher) in oemCategories) {
+      if (items.length >= 7) break;
+      final app = pickApp(preferred, matcher);
+      if (app != null) {
+        addAppItem(id, app);
+      }
+    }
+
+    // Fallback: fill up to 7 items total with other installed apps
+    if (items.length < 7) {
+      final remaining = cache.values
+          .where(
+            (app) =>
+                !usedPackages.contains(app.packageName) &&
+                !app.packageName.startsWith('android') &&
+                app.packageName != 'co.za.launcher3.swavoti',
+          )
+          .toList()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      var fallbackIdx = 0;
+      for (final app in remaining) {
+        if (items.length >= 7) break;
+        addAppItem('p0_fallback_${fallbackIdx++}', app);
+      }
+    }
+
+    return items.take(7).toList();
   }
 
   Future<void> _applyDefaultWallpaper() async {
@@ -684,6 +905,7 @@ class HomeScreenState extends State<HomeScreen>
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (context) => WidgetBottomSheet(
+        appCache: widget.appCache,
         onWidgetSelected: (widgetData) async {
           Navigator.pop(context);
           final id = await WidgetHostController.instance.allocateAndBindWidget(
@@ -1752,7 +1974,7 @@ class HomeScreenState extends State<HomeScreen>
                         children: [
                           // Dock Apps Row
                           SizedBox(
-                            height: 84,
+                            height: 92,
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final cellWidth = constraints.maxWidth / 4;
@@ -1767,7 +1989,7 @@ class HomeScreenState extends State<HomeScreen>
                                         left: x * cellWidth,
                                         top: 0,
                                         width: cellWidth,
-                                        height: 84,
+                                        height: 92,
                                         child: DragTarget<Map<String, dynamic>>(
                                           onWillAcceptWithDetails: (details) =>
                                               _dockItemAt(x) == null &&
@@ -1818,7 +2040,7 @@ class HomeScreenState extends State<HomeScreen>
                                         left: item.x * cellWidth,
                                         top: 0,
                                         width: cellWidth,
-                                        height: 84,
+                                        height: 92,
                                         child: DragTarget<Map<String, dynamic>>(
                                           onWillAcceptWithDetails: (details) =>
                                               _canAcceptDockDrop(
@@ -1892,7 +2114,7 @@ class HomeScreenState extends State<HomeScreen>
                                                     child: _buildItemContent(
                                                       item,
                                                       cellWidth,
-                                                      84,
+                                                      92,
                                                       isFeedback: true,
                                                     ),
                                                   ),
@@ -1919,7 +2141,7 @@ class HomeScreenState extends State<HomeScreen>
                                                   child: _buildItemContent(
                                                     item,
                                                     cellWidth,
-                                                    84,
+                                                    92,
                                                   ),
                                                 ),
                                               ),
@@ -1997,7 +2219,19 @@ class HomeScreenState extends State<HomeScreen>
         onExitEdit: () => setState(() => _editingWidgetId = null),
         onResetSize: () => _resetWidgetSize(item),
       );
-    } else if (item.type == 'folder') {
+    final bool isDock = item.page == -1;
+    final double maxByWidth =
+        (cellWidth * (isDock ? 0.68 : 0.70)).clamp(58.0, 68.0);
+    final double maxByHeight =
+        (cellHeight - (isDock ? 24.0 : 28.0)).clamp(54.0, 68.0);
+    final double iconSize =
+        maxByWidth < maxByHeight ? maxByWidth : maxByHeight;
+    final EdgeInsets itemPadding =
+        EdgeInsets.symmetric(horizontal: 4, vertical: isDock ? 2 : 4);
+    final double labelGap = isDock ? 3.0 : 5.0;
+    final double labelFontSize = isDock ? 11.0 : 12.0;
+
+    if (item.type == 'folder') {
       return GestureDetector(
         onTap: () {
           final renderObject = _itemIconKeys[item.id]?.currentContext?.findRenderObject();
@@ -2013,7 +2247,7 @@ class HomeScreenState extends State<HomeScreen>
           });
         },
         child: Container(
-          padding: const EdgeInsets.all(8),
+          padding: itemPadding,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -2021,28 +2255,28 @@ class HomeScreenState extends State<HomeScreen>
                 key: isFeedback ? null : _getIconKey(item.id),
                 child: IconShapeClipper(
                   shape: _iconShape,
-                  size: 56,
+                  size: iconSize,
                   child: Container(
-                    width: 56,
-                    height: 56,
+                    width: iconSize,
+                    height: iconSize,
                     color: Theme.of(context)
                         .colorScheme
                         .surfaceContainerHighest
                         .withValues(alpha: 0.85),
                     alignment: Alignment.center,
-                    child: _buildFolderPreviewGrid(item),
+                    child: _buildFolderPreviewGrid(item, iconSize),
                   ),
                 ),
               ),
-              const SizedBox(height: 4),
+              SizedBox(height: labelGap),
               Text(
                 item.label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.white,
-                  fontSize: 11,
-                  shadows: [
+                  fontSize: labelFontSize,
+                  shadows: const [
                     Shadow(
                       blurRadius: 4.0,
                       color: Colors.black54,
@@ -2060,7 +2294,7 @@ class HomeScreenState extends State<HomeScreen>
         final showNotificationDots =
             widget.prefs.getBool('notification_dots_enabled') ?? false;
         return Container(
-          padding: const EdgeInsets.all(8),
+          padding: itemPadding,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -2068,9 +2302,9 @@ class HomeScreenState extends State<HomeScreen>
                 children: [
                   SizedBox(
                     key: isFeedback ? null : _getIconKey(item.id),
-                    width: 56,
-                    height: 56,
-                    child: _buildHomeAppIcon(app, 56),
+                    width: iconSize,
+                    height: iconSize,
+                    child: _buildHomeAppIcon(app, iconSize),
                   ),
                   if (showNotificationDots && notificationCount > 0)
                     Positioned(
@@ -2099,15 +2333,15 @@ class HomeScreenState extends State<HomeScreen>
                     ),
                 ],
               ),
-              const SizedBox(height: 4),
+              SizedBox(height: labelGap),
               Text(
                 app.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.white,
-                  fontSize: 11,
-                  shadows: [
+                  fontSize: labelFontSize,
+                  shadows: const [
                     Shadow(
                       blurRadius: 4.0,
                       color: Colors.black54,
@@ -2144,18 +2378,18 @@ class HomeScreenState extends State<HomeScreen>
     }
   }
 
-  Widget _buildFolderPreviewGrid(LauncherItem item) {
+  Widget _buildFolderPreviewGrid(LauncherItem item, double iconSize) {
     final apps = (item.folderApps ?? <String>[]).take(4).toList();
     if (apps.isEmpty) {
       return Icon(
         Icons.folder_rounded,
         color: Theme.of(context).colorScheme.primary,
-        size: 26,
+        size: iconSize * 0.46,
       );
     }
     if (apps.length == 1) {
       return Center(
-        child: _buildMiniFolderIcon(apps[0], 28),
+        child: _buildMiniFolderIcon(apps[0], iconSize * 0.50),
       );
     }
     if (apps.length == 2) {
@@ -2164,13 +2398,14 @@ class HomeScreenState extends State<HomeScreen>
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            _buildMiniFolderIcon(apps[0], 22),
+            _buildMiniFolderIcon(apps[0], iconSize * 0.39),
             const SizedBox(width: 4),
-            _buildMiniFolderIcon(apps[1], 22),
+            _buildMiniFolderIcon(apps[1], iconSize * 0.39),
           ],
         ),
       );
     }
+    final miniSize = iconSize * 0.36;
     if (apps.length == 3) {
       return Center(
         child: Column(
@@ -2181,13 +2416,13 @@ class HomeScreenState extends State<HomeScreen>
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                _buildMiniFolderIcon(apps[0], 20),
+                _buildMiniFolderIcon(apps[0], miniSize),
                 const SizedBox(width: 3),
-                _buildMiniFolderIcon(apps[1], 20),
+                _buildMiniFolderIcon(apps[1], miniSize),
               ],
             ),
             const SizedBox(height: 3),
-            _buildMiniFolderIcon(apps[2], 20),
+            _buildMiniFolderIcon(apps[2], miniSize),
           ],
         ),
       );
@@ -2201,9 +2436,9 @@ class HomeScreenState extends State<HomeScreen>
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _buildMiniFolderIcon(apps[0], 20),
+              _buildMiniFolderIcon(apps[0], miniSize),
               const SizedBox(width: 3),
-              _buildMiniFolderIcon(apps[1], 20),
+              _buildMiniFolderIcon(apps[1], miniSize),
             ],
           ),
           const SizedBox(height: 3),
@@ -2211,9 +2446,9 @@ class HomeScreenState extends State<HomeScreen>
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _buildMiniFolderIcon(apps[2], 20),
+              _buildMiniFolderIcon(apps[2], miniSize),
               const SizedBox(width: 3),
-              _buildMiniFolderIcon(apps[3], 20),
+              _buildMiniFolderIcon(apps[3], miniSize),
             ],
           ),
         ],
@@ -2281,6 +2516,31 @@ class HomeScreenState extends State<HomeScreen>
 
     final screenSize = MediaQuery.of(context).size;
     final cs = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final style = oem.effectiveStyle;
+    final double folderRadius = switch (style) {
+      OemStyle.oneUi => 24.0,
+      OemStyle.hyperOs => 20.0,
+      OemStyle.stock => 28.0,
+    };
+    final bool useBlur = style != OemStyle.stock;
+    final Color folderTitleColor =
+        style == OemStyle.oneUi ? Colors.white : cs.onSurface;
+    final BoxDecoration folderDecoration = switch (style) {
+      OemStyle.oneUi => oem.contextMenuDecoration(context, forceDark: true),
+      OemStyle.hyperOs => oem.contextMenuDecoration(context),
+      OemStyle.stock => BoxDecoration(
+          color: cs.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(folderRadius),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.38),
+              blurRadius: 28,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+    };
 
     const folderWidth = 340.0;
     const folderHeight = 420.0;
@@ -2352,59 +2612,65 @@ class HomeScreenState extends State<HomeScreen>
                 },
                 child: Material(
                   color: Colors.transparent,
-                  child: Container(
-                    width: folderWidth,
-                    height: folderHeight,
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(28),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.38),
-                          blurRadius: 28,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(28),
-                      child: Column(
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    folder.label.isNotEmpty
-                                        ? folder.label
-                                        : 'Folder',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleLarge
-                                        ?.copyWith(fontWeight: FontWeight.w600),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(folderRadius),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(
+                        sigmaX: useBlur ? (style == OemStyle.hyperOs ? 24 : 20) : 0,
+                        sigmaY: useBlur ? (style == OemStyle.hyperOs ? 24 : 20) : 0,
+                      ),
+                      child: Container(
+                        width: folderWidth,
+                        height: folderHeight,
+                        decoration: folderDecoration,
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      folder.label.isNotEmpty
+                                          ? folder.label
+                                          : 'Folder',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleLarge
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                            color: folderTitleColor,
+                                          ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.edit_outlined, size: 20),
-                                  tooltip: 'Rename Folder',
-                                  onPressed: () => _renameFolder(folder),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.close, size: 20),
-                                  tooltip: 'Close',
-                                  onPressed: () {
-                                    setState(() {
-                                      _openedFolderItem = null;
-                                      _openedFolderPos = null;
-                                    });
-                                  },
-                                ),
-                              ],
+                                  IconButton(
+                                    icon: Icon(
+                                      Icons.edit_outlined,
+                                      size: 20,
+                                      color: folderTitleColor,
+                                    ),
+                                    tooltip: 'Rename Folder',
+                                    onPressed: () => _renameFolder(folder),
+                                  ),
+                                  IconButton(
+                                    icon: Icon(
+                                      Icons.close,
+                                      size: 20,
+                                      color: folderTitleColor,
+                                    ),
+                                    tooltip: 'Close',
+                                    onPressed: () {
+                                      setState(() {
+                                        _openedFolderItem = null;
+                                        _openedFolderPos = null;
+                                      });
+                                    },
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
                           Expanded(
                             child: PageView.builder(
                               itemCount: pageCount,
@@ -2499,23 +2765,23 @@ class HomeScreenState extends State<HomeScreen>
         clipBehavior: Clip.none,
         children: [
           app != null
-              ? _buildHomeAppIcon(app, 56)
+              ? _buildHomeAppIcon(app, 62)
               : FutureBuilder<AppInfo?>(
                   future: _getAppInfo(pkg),
                   builder: (context, snapshot) {
                     if (snapshot.hasData && snapshot.data != null) {
-                      return _buildHomeAppIcon(snapshot.data!, 56);
+                      return _buildHomeAppIcon(snapshot.data!, 62);
                     }
                     return IconShapeClipper(
                       shape: _iconShape,
-                      size: 56,
+                      size: 62,
                       child: Container(
-                        width: 56,
-                        height: 56,
+                        width: 62,
+                        height: 62,
                         color: Theme.of(
                           context,
                         ).colorScheme.surfaceContainerHighest,
-                        child: const Icon(Icons.android, size: 32),
+                        child: const Icon(Icons.android, size: 34),
                       ),
                     );
                   },
@@ -2558,9 +2824,12 @@ class HomeScreenState extends State<HomeScreen>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(fontSize: 11),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 11,
+                    color: OemStyleService.instance.isOneUi
+                        ? Colors.white
+                        : null,
+                  ),
             ),
           ],
         ),
@@ -2747,8 +3016,23 @@ class HomeScreenState extends State<HomeScreen>
     final itemSize = _contextMenuSize ?? const Size(80, 80);
     final screenSize = MediaQuery.of(context).size;
     final cs = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final style = oem.effectiveStyle;
+    final double menuRadius = oem.menuBorderRadius;
+    final bool isOneUi = style == OemStyle.oneUi;
+    final bool isHyperOs = style == OemStyle.hyperOs;
+    final Color primaryTextColor = isOneUi ? Colors.white : cs.onSurface;
+    final Color secondaryTextColor =
+        isOneUi ? Colors.white70 : cs.onSurfaceVariant;
+    final Color destructiveColor =
+        isOneUi ? const Color(0xFFFF8A80) : cs.error;
+    final Color dividerClr = isOneUi
+        ? Colors.white.withValues(alpha: 0.14)
+        : (isHyperOs
+            ? oem.dividerColor(context)
+            : cs.outlineVariant.withValues(alpha: 0.45));
 
-    const popupWidth = 190.0;
+    const popupWidth = 196.0;
     const popupHeight = 220.0;
     final left = (pos.dx + (itemSize.width - popupWidth) / 2).clamp(
       16.0,
@@ -2764,7 +3048,7 @@ class HomeScreenState extends State<HomeScreen>
         _buildPopupTile(
           icon: Icons.info_outline_rounded,
           label: 'App info',
-          color: cs.onSurface,
+          color: primaryTextColor,
           onTap: () {
             _hideContextMenu();
             LauncherService.openAppInfo(item.packageName);
@@ -2773,7 +3057,7 @@ class HomeScreenState extends State<HomeScreen>
         _buildPopupTile(
           icon: Icons.delete_outline_rounded,
           label: 'Uninstall',
-          color: cs.error,
+          color: destructiveColor,
           onTap: () {
             _hideContextMenu();
             LauncherService.uninstallApp(item.packageName);
@@ -2782,7 +3066,7 @@ class HomeScreenState extends State<HomeScreen>
         _buildPopupTile(
           icon: Icons.close_rounded,
           label: 'Remove from Home',
-          color: cs.onSurfaceVariant,
+          color: secondaryTextColor,
           onTap: () {
             _hideContextMenu();
             _removeItem(item);
@@ -2792,7 +3076,7 @@ class HomeScreenState extends State<HomeScreen>
         _buildPopupTile(
           icon: Icons.close_rounded,
           label: 'Remove',
-          color: cs.error,
+          color: destructiveColor,
           onTap: () {
             _hideContextMenu();
             _removeItem(item);
@@ -2802,7 +3086,7 @@ class HomeScreenState extends State<HomeScreen>
         _buildPopupTile(
           icon: Icons.edit_outlined,
           label: 'Rename folder',
-          color: cs.onSurface,
+          color: primaryTextColor,
           onTap: () {
             _hideContextMenu();
             _renameFolder(item);
@@ -2811,7 +3095,7 @@ class HomeScreenState extends State<HomeScreen>
         _buildPopupTile(
           icon: Icons.close_rounded,
           label: 'Remove folder',
-          color: cs.error,
+          color: destructiveColor,
           onTap: () {
             _hideContextMenu();
             _removeItem(item);
@@ -2821,7 +3105,7 @@ class HomeScreenState extends State<HomeScreen>
         _buildPopupTile(
           icon: Icons.wallpaper_rounded,
           label: 'Wallpaper',
-          color: cs.onSurface,
+          color: primaryTextColor,
           onTap: () async {
             _hideContextMenu();
             await Navigator.of(context).pushNamed('/wallpaper');
@@ -2831,7 +3115,7 @@ class HomeScreenState extends State<HomeScreen>
         _buildPopupTile(
           icon: Icons.widgets_rounded,
           label: 'Widgets',
-          color: cs.onSurface,
+          color: primaryTextColor,
           onTap: () {
             _hideContextMenu();
             _openWidgetsSheet();
@@ -2841,7 +3125,7 @@ class HomeScreenState extends State<HomeScreen>
           _buildPopupTile(
             icon: Icons.splitscreen_rounded,
             label: 'Split Screen',
-            color: cs.onSurface,
+            color: primaryTextColor,
             onTap: () {
               _hideContextMenu();
               _openSplitScreenPicker();
@@ -2850,7 +3134,7 @@ class HomeScreenState extends State<HomeScreen>
         _buildPopupTile(
           icon: Icons.settings_rounded,
           label: 'Home Settings',
-          color: cs.onSurface,
+          color: primaryTextColor,
           onTap: () async {
             _hideContextMenu();
             await LauncherService.openHomeSettingsActivity();
@@ -2858,6 +3142,25 @@ class HomeScreenState extends State<HomeScreen>
         ),
       ],
     ];
+
+    final menuBody = Container(
+      width: popupWidth,
+      decoration: oem.contextMenuDecoration(context, forceDark: isOneUi),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (int i = 0; i < actions.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                thickness: 1,
+                color: dividerClr,
+              ),
+            actions[i],
+          ],
+        ],
+      ),
+    );
 
     return Positioned(
       left: left,
@@ -2880,35 +3183,20 @@ class HomeScreenState extends State<HomeScreen>
             );
           },
           child: Material(
-            color: cs.surfaceContainerHigh,
-            elevation: 12,
+            color: Colors.transparent,
+            elevation: style == OemStyle.stock ? 12 : 0,
             shadowColor: Colors.black54,
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(menuRadius),
             clipBehavior: Clip.antiAlias,
-            child: Container(
-              width: popupWidth,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(
-                  color: cs.outlineVariant.withValues(alpha: 0.35),
-                  width: 1,
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (int i = 0; i < actions.length; i++) ...[
-                    if (i > 0)
-                      Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: cs.outlineVariant.withValues(alpha: 0.45),
-                      ),
-                    actions[i],
-                  ],
-                ],
-              ),
-            ),
+            child: style == OemStyle.stock
+                ? menuBody
+                : BackdropFilter(
+                    filter: ImageFilter.blur(
+                      sigmaX: isHyperOs ? 24 : 18,
+                      sigmaY: isHyperOs ? 24 : 18,
+                    ),
+                    child: menuBody,
+                  ),
           ),
         ),
       ),
