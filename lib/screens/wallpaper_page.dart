@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:swavoti/screens/home_screen.dart';
 import 'package:swavoti/services/app_database_service.dart';
 import 'package:swavoti/services/launcher_service.dart';
+import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/services/weather_service.dart';
 import 'package:swavoti/widgets/icon_shape_clipper.dart';
 import 'package:swavoti/widgets/weather_icon.dart';
@@ -389,88 +390,114 @@ class _WallpaperPageState extends State<WallpaperPage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
 
-    return Scaffold(
-      backgroundColor: colorScheme.surface,
-      appBar: AppBar(
-        title: const Row(
-          children: [
-            Icon(Icons.palette_outlined),
-            SizedBox(width: 8),
-            Text('Wallpapers & style'),
-          ],
+    return PopScope(
+      canPop: Navigator.canPop(context),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          SystemNavigator.pop();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: colorScheme.surface,
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: () {
+              if (Navigator.canPop(context)) {
+                Navigator.pop(context);
+              } else {
+                SystemNavigator.pop();
+              }
+            },
+          ),
+          title: const Text('Wallpapers & style'),
+          backgroundColor: Colors.transparent,
+          elevation: 0,
         ),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-      ),
-      body: _isLoading
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+        body: _isLoading
+            ? Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Loading wallpapers...',
+                      style: TextStyle(color: colorScheme.onSurface),
+                    ),
+                  ],
+                ),
+              )
+            : ListView(
+                padding: const EdgeInsets.only(bottom: 32),
                 children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Loading wallpapers...',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurface,
+                  const OemSectionHeader(title: 'Preview'),
+                  OemSettingsCard(
+                    showDividers: false,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 18,
+                      horizontal: 10,
                     ),
-                  ),
-                ],
-              ),
-            )
-          : Column(
-              children: [
-                const SizedBox(height: 24),
-                if (_currentPreview.isNotEmpty)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      _buildPreviewScreen('Lock Screen', isLockScreen: true),
-                      _buildPreviewScreen('Home Screen', isLockScreen: false),
-                    ],
-                  )
-                else
-                  const Expanded(
-                    child: Center(
-                      child: Text('Choose a wallpaper from your device.'),
-                    ),
-                  ),
-                const Spacer(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24.0, 16.0, 24.0, 28.0),
-                  child: Column(
-                    children: [
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.palette_outlined, size: 20),
-                        label: const Text('Edit App Icons'),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(double.infinity, 44),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                      if (_currentPreview.isNotEmpty)
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            _buildPreviewScreen(
+                              'Lock Screen',
+                              isLockScreen: true,
+                            ),
+                            _buildPreviewScreen(
+                              'Home Screen',
+                              isLockScreen: false,
+                            ),
+                          ],
+                        )
+                      else
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 48),
+                          child: Center(
+                            child: Text(
+                              'Choose a wallpaper from your device.',
+                            ),
                           ),
                         ),
-                        onPressed: () {
+                    ],
+                  ),
+                  const OemSectionHeader(title: 'Customise'),
+                  OemSettingsCard(
+                    children: [
+                      ListTile(
+                        leading: Icon(
+                          Icons.photo_library_outlined,
+                          color: accent,
+                        ),
+                        title: const Text('Change Wallpaper'),
+                        subtitle: const Text(
+                          'Browse built-in wallpapers or pick from device',
+                        ),
+                        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                        onTap: _showWallpaperGrid,
+                      ),
+                      ListTile(
+                        leading: Icon(Icons.palette_outlined, color: accent),
+                        title: const Text('Edit App Icons'),
+                        subtitle: const Text(
+                          'Change icon shape, icon pack, and themed icons',
+                        ),
+                        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                        onTap: () {
                           LauncherService.openEditIconsActivity();
                         },
                       ),
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.photo_library_outlined, size: 20),
-                        label: const Text('Change Wallpaper'),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(double.infinity, 44),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        onPressed: _showWallpaperGrid,
-                      ),
                     ],
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+      ),
     );
   }
 

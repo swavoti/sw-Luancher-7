@@ -6,6 +6,7 @@ import 'package:installed_apps/installed_apps.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:swavoti/services/app_database_service.dart';
 import 'package:swavoti/services/launcher_service.dart';
+import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/widgets/icon_shape_clipper.dart';
 
 class EditIconsPage extends StatefulWidget {
@@ -402,6 +403,8 @@ class _EditIconsPageState extends State<EditIconsPage> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
     final selectedPack = _availableIconPacks.cast<Map<String, dynamic>?>().firstWhere(
       (pack) => pack?['packageName'] == _selectedIconPack,
       orElse: () => null,
@@ -409,152 +412,182 @@ class _EditIconsPageState extends State<EditIconsPage> {
     final packIcon = selectedPack?['icon'] as Uint8List?;
     final packLabel = selectedPack?['label'] as String? ?? 'System Default';
 
-    return Scaffold(
-      backgroundColor: colors.surface,
-      appBar: AppBar(
-        title: const Text('Edit App Icons'),
+    return PopScope(
+      canPop: Navigator.canPop(context),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          SystemNavigator.pop();
+        }
+      },
+      child: Scaffold(
         backgroundColor: colors.surface,
-        surfaceTintColor: Colors.transparent,
-      ),
-      body: Stack(
-        children: [
-          if (widget.homeScreenScreenshot != null)
-            Positioned.fill(
-              child: Image.memory(
-                widget.homeScreenScreenshot!,
-                fit: BoxFit.cover,
-              ),
-            )
-          else if (widget.backgroundWallpaperPath.isNotEmpty)
-            Positioned.fill(
-              child: Image.asset(
-                widget.backgroundWallpaperPath,
-                fit: BoxFit.cover,
-              ),
-            ),
-          SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
-              children: [
-                Text(
-                  'Preview',
-                  style: Theme.of(context).textTheme.titleMedium,
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: () {
+              if (Navigator.canPop(context)) {
+                Navigator.pop(context);
+              } else {
+                SystemNavigator.pop();
+              }
+            },
+          ),
+          title: const Text('Edit App Icons'),
+          backgroundColor: colors.surface,
+          surfaceTintColor: Colors.transparent,
+        ),
+        body: Stack(
+          children: [
+            if (widget.homeScreenScreenshot != null)
+              Positioned.fill(
+                child: Image.memory(
+                  widget.homeScreenScreenshot!,
+                  fit: BoxFit.cover,
                 ),
-                const SizedBox(height: 20),
-                Center(
-                  child: _isLoadingPreview
-                      ? const SizedBox(
-                          height: 64,
-                          width: 64,
-                          child: CircularProgressIndicator(),
-                        )
-                      : Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: 20,
-                          runSpacing: 20,
-                          children: List.generate(
-                            max(4, _previewPackages.length),
-                            _buildPreviewIcon,
+              )
+            else if (widget.backgroundWallpaperPath.isNotEmpty)
+              Positioned.fill(
+                child: Image.asset(
+                  widget.backgroundWallpaperPath,
+                  fit: BoxFit.cover,
+                ),
+              ),
+            SafeArea(
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 32),
+                children: [
+                  const OemSectionHeader(title: 'Preview'),
+                  OemSettingsCard(
+                    showDividers: false,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 24,
+                      horizontal: 16,
+                    ),
+                    children: [
+                      Center(
+                        child: _isLoadingPreview
+                            ? const SizedBox(
+                                height: 64,
+                                width: 64,
+                                child: CircularProgressIndicator(),
+                              )
+                            : Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 20,
+                                runSpacing: 20,
+                                children: List.generate(
+                                  max(4, _previewPackages.length),
+                                  _buildPreviewIcon,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                  const OemSectionHeader(title: 'Icon style'),
+                  OemSettingsCard(
+                    children: [
+                      ListTile(
+                        leading: IconShapeClipper(
+                          shape: _selectedShape,
+                          size: 40,
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            color: accent.withValues(alpha: 0.16),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              Icons.apps_rounded,
+                              size: 20,
+                              color: accent,
+                            ),
                           ),
                         ),
-                ),
-                const SizedBox(height: 36),
-                Text(
-                  'Icon shape',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: IconShapeClipper(
-                    shape: _selectedShape,
-                    size: 40,
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      color: colors.primaryContainer,
-                      alignment: Alignment.center,
-                      child: Icon(
-                        Icons.apps_rounded,
-                        size: 20,
-                        color: colors.onPrimaryContainer,
+                        title: const Text('Icon shape'),
+                        subtitle: Text(_selectedShape),
+                        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                        onTap: _selectIconShape,
                       ),
-                    ),
-                  ),
-                  title: Text(_selectedShape),
-                  subtitle: const Text('Tap to choose icon shape'),
-                  trailing: const Icon(Icons.arrow_drop_down),
-                  onTap: _selectIconShape,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Icon pack',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: packIcon == null
-                      ? Icon(Icons.apps_outlined, color: colors.primary)
-                      : Image.memory(
-                          packIcon,
-                          width: 40,
-                          height: 40,
-                          cacheWidth: 80,
-                          fit: BoxFit.cover,
+                      ListTile(
+                        leading: packIcon == null
+                            ? Icon(Icons.apps_outlined, color: accent)
+                            : ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.memory(
+                                  packIcon,
+                                  width: 40,
+                                  height: 40,
+                                  cacheWidth: 80,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                        title: const Text('Icon pack'),
+                        subtitle: Text(
+                          _selectedIconPack.isEmpty
+                              ? packLabel
+                              : '$packLabel · $_selectedIconPack',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                  title: Text(packLabel),
-                  subtitle: Text(
-                    _selectedIconPack.isEmpty
-                        ? 'Choose an installed icon pack'
-                        : _selectedIconPack,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                        onTap: _selectIconPack,
+                      ),
+                      SwitchListTile(
+                        secondary: Icon(
+                          Icons.palette_outlined,
+                          color: accent,
+                        ),
+                        title: const Text(
+                          'Themed icons',
+                          style: TextStyle(fontWeight: FontWeight.w500),
+                        ),
+                        subtitle: Text(
+                          'Tint icons with wallpaper and dynamic theme',
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 12,
+                          ),
+                        ),
+                        activeThumbColor: oem.isOneUi ? Colors.white : null,
+                        activeTrackColor: accent,
+                        value: _themedIconsEnabled,
+                        onChanged: (val) async {
+                          setState(() => _themedIconsEnabled = val);
+                          final prefs = await SharedPreferences.getInstance();
+                          await prefs.setBool('themed_icons_enabled', val);
+                          if (val) {
+                            await _loadMonochromeIcons();
+                          }
+                        },
+                      ),
+                    ],
                   ),
-                  trailing: const Icon(Icons.arrow_drop_down),
-                  onTap: _selectIconPack,
-                ),
-                const SizedBox(height: 16),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: Icon(
-                    Icons.palette_outlined,
-                    color: colors.primary,
-                  ),
-                  title: const Text(
-                    'Themed icons',
-                    style: TextStyle(fontWeight: FontWeight.w500),
-                  ),
-                  subtitle: Text(
-                    'Tint icons with wallpaper and dynamic theme',
-                    style: TextStyle(
-                      color: colors.onSurfaceVariant,
-                      fontSize: 12,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: accent,
+                        minimumSize: const Size(double.infinity, 50),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            oem.cardBorderRadius,
+                          ),
+                        ),
+                      ),
+                      onPressed: _isApplying ? null : _apply,
+                      child: _isApplying
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Apply'),
                     ),
                   ),
-                  value: _themedIconsEnabled,
-                  onChanged: (val) async {
-                    setState(() => _themedIconsEnabled = val);
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setBool('themed_icons_enabled', val);
-                    if (val) {
-                      await _loadMonochromeIcons();
-                    }
-                  },
-                ),
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: _isApplying ? null : _apply,
-                  child: _isApplying
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Apply'),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

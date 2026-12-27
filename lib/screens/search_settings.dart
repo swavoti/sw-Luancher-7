@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/widgets/search_widget.dart';
 import 'package:swavoti/screens/browser_selection.dart';
-
 
 class SearchSettingsScreen extends StatefulWidget {
   const SearchSettingsScreen({super.key});
@@ -58,95 +58,123 @@ class _SearchSettingsScreenState extends State<SearchSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final surface = Theme.of(context).colorScheme.surface;
+    final cs = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
+
     return Scaffold(
-      backgroundColor: surface,
+      backgroundColor: cs.surface,
       appBar: AppBar(
         title: const Text('Search Bar Settings'),
-        backgroundColor: surface,
+        backgroundColor: cs.surface,
         surfaceTintColor: Colors.transparent,
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
-          // Preview
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
-            child: Text(
-              'Preview',
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          Container(
+          const OemSectionHeader(title: 'Preview'),
+          OemSettingsCard(
+            showDividers: false,
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: PointerInterceptor(child: SearchWidget(onRemove: () {})),
-          ),
-          const SizedBox(height: 24),
-
-          SwitchListTile(
-            title: const Text('Show Search Bar'),
-            subtitle: const Text('Display search widget on home screen'),
-            value: _showSearchWidget,
-            onChanged: _toggleSearchWidget,
-          ),
-          const Divider(),
-
-          ListTile(
-            title: const Text('Color Variant'),
-            subtitle: const Text('Material 3 dynamic color style'),
-          ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: _colorOptions.map((opt) {
-              final cs = Theme.of(context).colorScheme;
-              final swatchColor = SearchWidget.resolveBackgroundColor(
-                cs,
-                opt.key,
-              );
-              final selected = _colorVariant == opt.key;
-              return ChoiceChip(
-                selected: selected,
-                onSelected: (_) => _setColorVariant(opt.key),
-                avatar: Container(
-                  width: 18,
-                  height: 18,
-                  decoration: BoxDecoration(
-                    color: swatchColor,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: cs.outline.withValues(alpha: 0.5),
-                      width: 1,
-                    ),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(
+                    (oem.cardBorderRadius - 6).clamp(10.0, 20.0),
                   ),
                 ),
-                label: Text(opt.label),
-              );
-            }).toList(),
+                child: PointerInterceptor(child: SearchWidget(onRemove: () {})),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          const Divider(),
-
-          ListTile(
-            title: const Text('Default Browser'),
-            subtitle: const Text('Choose app to open search results'),
-            trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-            onTap: () async {
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const BrowserSelectionScreen(),
+          const OemSectionHeader(title: 'Search bar'),
+          OemSettingsCard(
+            children: [
+              SwitchListTile(
+                secondary: Icon(Icons.search_rounded, color: accent),
+                title: const Text('Show Search Bar'),
+                subtitle: const Text('Display search widget on home screen'),
+                activeThumbColor: oem.isOneUi ? Colors.white : null,
+                activeTrackColor: accent,
+                value: _showSearchWidget,
+                onChanged: _toggleSearchWidget,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Color Variant',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      oem.isStock
+                          ? 'Material 3 dynamic color style'
+                          : '${oem.effectiveStyle.displayName} surface style',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _colorOptions.map((opt) {
+                        final swatchColor = SearchWidget.resolveBackgroundColor(
+                          cs,
+                          opt.key,
+                        );
+                        final selected = _colorVariant == opt.key;
+                        return ChoiceChip(
+                          selected: selected,
+                          selectedColor: accent.withValues(alpha: 0.18),
+                          onSelected: (_) => _setColorVariant(opt.key),
+                          avatar: Container(
+                            width: 18,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: swatchColor,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: cs.outline.withValues(alpha: 0.5),
+                                width: 1,
+                              ),
+                            ),
+                          ),
+                          label: Text(opt.label),
+                        );
+                      }).toList(),
+                    ),
+                  ],
                 ),
-              );
-              _loadSettings();
-            },
+              ),
+            ],
+          ),
+          const OemSectionHeader(title: 'Browser'),
+          OemSettingsCard(
+            children: [
+              ListTile(
+                leading: Icon(Icons.language_rounded, color: accent),
+                title: const Text('Default Browser'),
+                subtitle: const Text('Choose app to open search results'),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const BrowserSelectionScreen(),
+                    ),
+                  );
+                  _loadSettings();
+                },
+              ),
+            ],
           ),
         ],
       ),

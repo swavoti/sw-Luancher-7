@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:swavoti/screens/app_lock_pin_screen.dart';
 import 'package:swavoti/services/app_lock_service.dart';
 import 'package:swavoti/services/launcher_service.dart';
+import 'package:swavoti/services/oem_style_service.dart';
 
 /// Settings page for App Lock: change the PIN and toggle biometric unlock.
 class AppLockSettingsScreen extends StatefulWidget {
@@ -85,6 +86,9 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
+
     return Scaffold(
       backgroundColor: colors.surface,
       appBar: AppBar(
@@ -93,24 +97,34 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
         title: const Text('App Lock settings'),
       ),
       body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
-          ListTile(
-            leading: const Icon(Icons.password_rounded),
-            title: const Text('Change lock'),
-            subtitle: const Text('Set a new PIN for App Lock'),
-            trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-            onTap: _changeLock,
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.fingerprint_rounded),
-            title: const Text('Use biometrics'),
-            subtitle: Text(
-              _biometricAvailable
-                  ? 'Unlock locked apps and App Lock with your fingerprint or face'
-                  : 'Not available - set up a fingerprint or face in Android settings',
-            ),
-            value: _biometricOn,
-            onChanged: _loading || !_biometricAvailable ? null : _toggleBiometric,
+          const OemSectionHeader(title: 'Security'),
+          OemSettingsCard(
+            children: [
+              ListTile(
+                leading: Icon(Icons.password_rounded, color: accent),
+                title: const Text('Change lock'),
+                subtitle: const Text('Set a new PIN for App Lock'),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                onTap: _changeLock,
+              ),
+              SwitchListTile(
+                secondary: Icon(Icons.fingerprint_rounded, color: accent),
+                title: const Text('Use biometrics'),
+                subtitle: Text(
+                  _biometricAvailable
+                      ? 'Unlock locked apps and App Lock with your fingerprint or face'
+                      : 'Not available - set up a fingerprint or face in Android settings',
+                ),
+                activeThumbColor: oem.isOneUi ? Colors.white : null,
+                activeTrackColor: accent,
+                value: _biometricOn,
+                onChanged: _loading || !_biometricAvailable
+                    ? null
+                    : _toggleBiometric,
+              ),
+            ],
           ),
         ],
       ),

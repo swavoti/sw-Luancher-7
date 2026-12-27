@@ -4,9 +4,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:swavoti/services/launcher_service.dart';
 import 'package:swavoti/services/lightweight_mode.dart';
 import 'package:swavoti/services/navigation_settings_service.dart';
+import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/screens/navigations-style.demo.dart';
 import 'package:swavoti/screens/search_settings.dart';
 import 'package:swavoti/screens/app_lock_screen.dart';
+
+class _OemLeadingIcon extends StatelessWidget {
+  final IconData icon;
+
+  const _OemLeadingIcon(this.icon);
+
+  @override
+  Widget build(BuildContext context) {
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
+    final cs = Theme.of(context).colorScheme;
+
+    if (oem.isStock) {
+      return Icon(icon, color: cs.onSurfaceVariant);
+    }
+
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: oem.isOneUi ? 0.14 : 0.12),
+        borderRadius: BorderRadius.circular(oem.isOneUi ? 12 : 10),
+      ),
+      alignment: Alignment.center,
+      child: Icon(icon, size: 20, color: accent),
+    );
+  }
+}
 
 class HomeSettings extends StatefulWidget {
   final VoidCallback? onSettingsChanged;
@@ -37,128 +66,336 @@ class _HomeSettingsState extends State<HomeSettings> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+  String _oemOverrideLabel(OemStyleService oem) {
+    switch (oem.overrideKey) {
+      case 'oneUi':
+        return 'One UI';
+      case 'hyperOs':
+        return 'HyperOS';
+      case 'stock':
+        return 'Stock Android';
+      default:
+        return 'Auto (${oem.detectedStyle.displayName})';
+    }
+  }
 
-    return Scaffold(
-      backgroundColor: cs.surface,
-      appBar: AppBar(
-        title: const Text('Home Settings'),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
+  Future<void> _showOemStylePicker() async {
+    final oem = OemStyleService.instance;
+    final cs = Theme.of(context).colorScheme;
+    final accent = oem.accentColor(context);
+
+    final options = <({String key, String title, String subtitle, IconData icon})>[
+      (
+        key: 'auto',
+        title: 'Auto',
+        subtitle: 'Follow device OEM (${oem.detectedStyle.displayName})',
+        icon: Icons.auto_awesome_rounded,
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+      (
+        key: 'oneUi',
+        title: 'One UI',
+        subtitle: 'Samsung-inspired rounded cards & paged drawer',
+        icon: Icons.view_carousel_rounded,
+      ),
+      (
+        key: 'hyperOs',
+        title: 'HyperOS',
+        subtitle: 'Xiaomi-inspired crisp cards & categorized drawer',
+        icon: Icons.dashboard_customize_rounded,
+      ),
+      (
+        key: 'stock',
+        title: 'Stock Android',
+        subtitle: 'Material 3 & Wallpaper Dynamic Colors',
+        icon: Icons.android_rounded,
+      ),
+    ];
+
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      backgroundColor: cs.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(oem.menuBorderRadius),
+        ),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildCategoryTile(
-                  icon: Icons.home_outlined,
-                  title: 'Home screen',
-                  subtitle: 'Widget, layout, and grid settings',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => HomeScreenSettingsSubscreen(
-                        onSettingsChanged: widget.onSettingsChanged,
-                      ),
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: cs.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
                 ),
-                _buildCategoryTile(
-                  icon: Icons.apps_rounded,
-                  title: 'App Drawer',
-                  subtitle: 'Scroll style (Horizontal Swipe vs Vertical A–Z) & visuals',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => AppDrawerSettingsScreen(
-                        onSettingsChanged: widget.onSettingsChanged,
-                      ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Text(
+                    'OEM Style',
+                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
-                _buildCategoryTile(
-                  icon: Icons.shield_outlined,
-                  title: 'Apps & privacy',
-                  subtitle: 'App badges, hidden apps, and App Lock',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => AppsPrivacySettingsSubscreen(
-                        onSettingsChanged: widget.onSettingsChanged,
-                      ),
-                    ),
-                  ),
-                ),
-                _buildCategoryTile(
-                  icon: Icons.palette_outlined,
-                  title: 'Appearance',
-                  subtitle: 'Dynamic theming, wallpapers, and icon styling',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => AppearanceSettingsSubscreen(
-                        onSettingsChanged: widget.onSettingsChanged,
-                      ),
-                    ),
-                  ),
-                ),
-                _buildCategoryTile(
-                  icon: Icons.search_rounded,
-                  title: 'Search Settings',
-                  subtitle: 'Search bar appearance and browser choices',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const SearchSettingsScreen(),
-                    ),
-                  ),
-                ),
-                _buildCategoryTile(
-                  icon: Icons.swipe_up_rounded,
-                  title: 'Navigation & Gestures',
-                  subtitle:
-                      'Close-app animations, NavContract & experimental blur',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => NavigationGesturesSettingsSubscreen(
-                        onSettingsChanged: widget.onSettingsChanged,
-                      ),
-                    ),
-                  ),
-                ),
-                _buildCategoryTile(
-                  icon: Icons.tune_rounded,
-                  title: 'Performance',
-                  subtitle: 'Memory and loading preferences',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PerformanceSettingsSubscreen(
-                        onSettingsChanged: widget.onSettingsChanged,
-                      ),
-                    ),
-                  ),
-                ),
-                const Divider(height: 24),
-                if (!_isDefaultLauncher)
+                const SizedBox(height: 8),
+                for (final opt in options)
                   ListTile(
-                    leading: const Icon(Icons.home_outlined),
-                    title: const Text('Set as Default Home App'),
-                    subtitle: const Text('Unlock the full launcher experience'),
-                    trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                    onTap: LauncherService.openDefaultLauncherSettings,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    leading: Icon(
+                      opt.icon,
+                      color: oem.overrideKey == opt.key
+                          ? accent
+                          : cs.onSurfaceVariant,
+                    ),
+                    title: Text(
+                      opt.title,
+                      style: TextStyle(
+                        fontWeight: oem.overrideKey == opt.key
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    subtitle: Text(opt.subtitle),
+                    trailing: oem.overrideKey == opt.key
+                        ? Icon(Icons.check_rounded, color: accent)
+                        : null,
+                    onTap: () => Navigator.pop(ctx, opt.key),
                   ),
-                const ListTile(
-                  leading: Icon(Icons.info_outline),
-                  title: Text('Go Launcher 7'),
-                  subtitle: Text('Version 1.0.0 · co.za.launcher3.swavoti'),
-                ),
               ],
             ),
+          ),
+        );
+      },
+    );
+
+    if (selected != null && selected != oem.overrideKey) {
+      await oem.setOverride(selected);
+      widget.onSettingsChanged?.call();
+    }
+  }
+
+  void _handleBack() {
+    if (Navigator.canPop(context)) {
+      Navigator.pop(context);
+    } else {
+      SystemNavigator.pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: OemStyleService.instance,
+      builder: (context, _) {
+        final cs = Theme.of(context).colorScheme;
+        final oem = OemStyleService.instance;
+
+        return PopScope(
+          canPop: Navigator.canPop(context),
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) {
+              SystemNavigator.pop();
+            }
+          },
+          child: Scaffold(
+            backgroundColor: cs.surface,
+            appBar: AppBar(
+              leading: IconButton(
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: _handleBack,
+              ),
+              title: const Text('Home Settings'),
+              backgroundColor: Colors.transparent,
+              elevation: 0,
+            ),
+            body: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : ListView(
+                    padding: const EdgeInsets.only(bottom: 32),
+                    children: [
+                      const OemSectionHeader(title: 'Customise'),
+                      OemSettingsCard(
+                        children: [
+                          _buildCategoryTile(
+                            icon: Icons.style_outlined,
+                            title: 'OEM Style',
+                            subtitle: _oemOverrideLabel(oem),
+                            onTap: _showOemStylePicker,
+                          ),
+                          _buildCategoryTile(
+                            icon: Icons.palette_outlined,
+                            title: 'Appearance',
+                            subtitle:
+                                'Dynamic theming, wallpapers, and icon styling',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => AppearanceSettingsSubscreen(
+                                  onSettingsChanged: widget.onSettingsChanged,
+                                ),
+                              ),
+                            ),
+                          ),
+                          _buildCategoryTile(
+                            icon: Icons.wallpaper_outlined,
+                            title: 'Wallpaper & style',
+                            subtitle: 'Choose wallpaper and lock screen preview',
+                            onTap: () =>
+                                Navigator.of(context).pushNamed('/wallpaper'),
+                          ),
+                          _buildCategoryTile(
+                            icon: Icons.apps_outage_outlined,
+                            title: 'Edit App Icons',
+                            subtitle:
+                                'Icon shape, icon pack, and themed icons',
+                            onTap: () => LauncherService.openEditIconsActivity(),
+                          ),
+                        ],
+                      ),
+                      const OemSectionHeader(title: 'Home screen'),
+                      OemSettingsCard(
+                        children: [
+                          _buildCategoryTile(
+                            icon: Icons.home_outlined,
+                            title: 'Home screen',
+                            subtitle: 'Widget, layout, and grid settings',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => HomeScreenSettingsSubscreen(
+                                  onSettingsChanged: widget.onSettingsChanged,
+                                ),
+                              ),
+                            ),
+                          ),
+                          _buildCategoryTile(
+                            icon: Icons.search_rounded,
+                            title: 'Search Settings',
+                            subtitle:
+                                'Search bar appearance and browser choices',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const SearchSettingsScreen(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const OemSectionHeader(title: 'App drawer'),
+                      OemSettingsCard(
+                        children: [
+                          _buildCategoryTile(
+                            icon: Icons.apps_rounded,
+                            title: 'App Drawer',
+                            subtitle:
+                                'Scroll style (Horizontal Swipe vs Vertical A–Z) & visuals',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => AppDrawerSettingsScreen(
+                                  onSettingsChanged: widget.onSettingsChanged,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const OemSectionHeader(title: 'Gestures'),
+                      OemSettingsCard(
+                        children: [
+                          _buildCategoryTile(
+                            icon: Icons.swipe_up_rounded,
+                            title: 'Navigation & Gestures',
+                            subtitle:
+                                'Close-app animations, NavContract & experimental blur',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    NavigationGesturesSettingsSubscreen(
+                                      onSettingsChanged:
+                                          widget.onSettingsChanged,
+                                    ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const OemSectionHeader(title: 'Security'),
+                      OemSettingsCard(
+                        children: [
+                          _buildCategoryTile(
+                            icon: Icons.shield_outlined,
+                            title: 'Apps & privacy',
+                            subtitle:
+                                'App badges, hidden apps, and App Lock',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => AppsPrivacySettingsSubscreen(
+                                  onSettingsChanged: widget.onSettingsChanged,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const OemSectionHeader(title: 'System'),
+                      OemSettingsCard(
+                        children: [
+                          _buildCategoryTile(
+                            icon: Icons.tune_rounded,
+                            title: 'Performance',
+                            subtitle: 'Memory and loading preferences',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => PerformanceSettingsSubscreen(
+                                  onSettingsChanged: widget.onSettingsChanged,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (!_isDefaultLauncher)
+                            _buildCategoryTile(
+                              icon: Icons.home_work_outlined,
+                              title: 'Set as Default Home App',
+                              subtitle: 'Unlock the full launcher experience',
+                              onTap: LauncherService.openDefaultLauncherSettings,
+                            ),
+                        ],
+                      ),
+                      const OemSectionHeader(title: 'About'),
+                      const OemSettingsCard(
+                        children: [
+                          ListTile(
+                            leading: _OemLeadingIcon(Icons.info_outline),
+                            title: Text('Go Launcher 7'),
+                            subtitle: Text(
+                              'Version 1.0.0 · co.za.launcher3.swavoti',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+          ),
+        );
+      },
     );
   }
 
@@ -169,7 +406,7 @@ class _HomeSettingsState extends State<HomeSettings> {
     required VoidCallback onTap,
   }) {
     return ListTile(
-      leading: Icon(icon),
+      leading: _OemLeadingIcon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
       trailing: const Icon(Icons.arrow_forward_ios, size: 16),
@@ -234,6 +471,9 @@ class _HomeScreenSettingsSubscreenState
 
   @override
   Widget build(BuildContext context) {
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
+
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
@@ -244,33 +484,48 @@ class _HomeScreenSettingsSubscreenState
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
+              padding: const EdgeInsets.only(bottom: 32),
               children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.access_time_outlined),
-                  title: const Text('Show Time & Weather'),
-                  subtitle: const Text(
-                    'Display double stacked clock & weather widget on home screen',
-                  ),
-                  value: _showTimeWeather,
-                  onChanged: _toggleTimeWeather,
-                ),
-                ListTile(
-                  leading: const Icon(Icons.grid_on_outlined),
-                  title: const Text('Workspace Grid Size'),
-                  subtitle: Text('$_gridColumns Columns'),
-                  trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                  onTap: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => GridSizeScreen(
-                          currentColumns: _gridColumns,
-                        ),
+                const OemSectionHeader(title: 'Widgets'),
+                OemSettingsCard(
+                  children: [
+                    SwitchListTile(
+                      secondary: const _OemLeadingIcon(
+                        Icons.access_time_outlined,
                       ),
-                    );
-                    _load();
-                    widget.onSettingsChanged?.call();
-                  },
+                      title: const Text('Show Time & Weather'),
+                      subtitle: const Text(
+                        'Display double stacked clock & weather widget on home screen',
+                      ),
+                      activeThumbColor: oem.isOneUi ? Colors.white : null,
+                      activeTrackColor: accent,
+                      value: _showTimeWeather,
+                      onChanged: _toggleTimeWeather,
+                    ),
+                  ],
+                ),
+                const OemSectionHeader(title: 'Layout'),
+                OemSettingsCard(
+                  children: [
+                    ListTile(
+                      leading: const _OemLeadingIcon(Icons.grid_on_outlined),
+                      title: const Text('Workspace Grid Size'),
+                      subtitle: Text('$_gridColumns Columns'),
+                      trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                      onTap: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => GridSizeScreen(
+                              currentColumns: _gridColumns,
+                            ),
+                          ),
+                        );
+                        _load();
+                        widget.onSettingsChanged?.call();
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -330,6 +585,8 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
 
     return Scaffold(
       backgroundColor: cs.surface,
@@ -341,88 +598,71 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              padding: const EdgeInsets.only(bottom: 32),
               children: [
-                Text(
-                  'Scroll Layout Style',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: cs.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Tap to choose how apps are organized and scrolled in the app drawer.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // Side-by-Side Visual Mockup Cards in Pure Dart
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const OemSectionHeader(title: 'Scroll layout style'),
+                OemSettingsCard(
+                  showDividers: false,
+                  padding: const EdgeInsets.all(14),
                   children: [
-                    // LEFT: Horizontal Swipe Preview
-                    Expanded(
-                      child: _buildStyleCard(
-                        title: 'Horizontal Swipe',
-                        subtitle: 'Swipe left & right (Carousel)',
-                        isSelected: _scrollMode == 'horizontal',
-                        onTap: () => _selectMode('horizontal'),
-                        preview: _buildHorizontalMockup(cs),
+                    Text(
+                      'Tap to choose how apps are organized and scrolled in the app drawer.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: cs.onSurfaceVariant,
                       ),
                     ),
-                    const SizedBox(width: 14),
-                    // RIGHT: Vertical Scroll Preview
-                    Expanded(
-                      child: _buildStyleCard(
-                        title: 'Vertical Scroll',
-                        subtitle: 'Scroll down A–Z index',
-                        isSelected: _scrollMode == 'vertical',
-                        onTap: () => _selectMode('vertical'),
-                        preview: _buildVerticalMockup(cs),
-                      ),
+                    const SizedBox(height: 14),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _buildStyleCard(
+                            title: 'Horizontal Swipe',
+                            subtitle: 'Swipe left & right (Carousel)',
+                            isSelected: _scrollMode == 'horizontal',
+                            onTap: () => _selectMode('horizontal'),
+                            preview: _buildHorizontalMockup(cs, accent),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _buildStyleCard(
+                            title: 'Vertical Scroll',
+                            subtitle: 'Scroll down A–Z index',
+                            isSelected: _scrollMode == 'vertical',
+                            onTap: () => _selectMode('vertical'),
+                            preview: _buildVerticalMockup(cs, accent),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-
-                const SizedBox(height: 28),
-                const Divider(),
-                const SizedBox(height: 8),
-
-                Text(
-                  'App Drawer Appearance',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: cs.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 6),
-
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.blur_on),
-                  title: const Text('Blur Wallpaper Background'),
-                  subtitle: const Text(
-                    'App drawer blurs wallpaper when on; solid color when off',
-                  ),
-                  value: _frostedGlass,
-                  onChanged: _toggleFrostedGlass,
-                ),
-
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.palette_outlined),
-                  title: const Text('Edit App Icon Shapes'),
-                  subtitle: const Text('Change shapes and icon pack'),
-                  trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                  onTap: () {
-                    LauncherService.openEditIconsActivity();
-                  },
+                const OemSectionHeader(title: 'Appearance'),
+                OemSettingsCard(
+                  children: [
+                    SwitchListTile(
+                      secondary: const _OemLeadingIcon(Icons.blur_on),
+                      title: const Text('Blur Wallpaper Background'),
+                      subtitle: const Text(
+                        'App drawer blurs wallpaper when on; solid color when off',
+                      ),
+                      activeThumbColor: oem.isOneUi ? Colors.white : null,
+                      activeTrackColor: accent,
+                      value: _frostedGlass,
+                      onChanged: _toggleFrostedGlass,
+                    ),
+                    ListTile(
+                      leading: const _OemLeadingIcon(Icons.palette_outlined),
+                      title: const Text('Edit App Icon Shapes'),
+                      subtitle: const Text('Change shapes and icon pack'),
+                      trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                      onTap: () {
+                        LauncherService.openEditIconsActivity();
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -437,6 +677,8 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
     required Widget preview,
   }) {
     final cs = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
 
     return GestureDetector(
       onTap: onTap,
@@ -444,17 +686,21 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
         duration: const Duration(milliseconds: 200),
         decoration: BoxDecoration(
           color: isSelected
-              ? cs.primaryContainer.withValues(alpha: 0.35)
+              ? accent.withValues(alpha: 0.12)
               : cs.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(
+            (oem.cardBorderRadius - 4).clamp(12.0, 20.0),
+          ),
           border: Border.all(
-            color: isSelected ? cs.primary : cs.outlineVariant.withValues(alpha: 0.5),
-            width: isSelected ? 2.5 : 1.0,
+            color: isSelected
+                ? accent
+                : cs.outlineVariant.withValues(alpha: 0.5),
+            width: isSelected ? 2.2 : 1.0,
           ),
           boxShadow: isSelected
               ? [
                   BoxShadow(
-                    color: cs.primary.withValues(alpha: 0.18),
+                    color: accent.withValues(alpha: 0.18),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
@@ -465,7 +711,6 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // Header row with title and check icon
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -473,9 +718,9 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
                   child: Text(
                     title,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w700,
-                      color: isSelected ? cs.primary : cs.onSurface,
+                      color: isSelected ? accent : cs.onSurface,
                     ),
                   ),
                 ),
@@ -483,13 +728,12 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
                   isSelected
                       ? Icons.check_circle_rounded
                       : Icons.radio_button_unchecked,
-                  color: isSelected ? cs.primary : cs.onSurfaceVariant,
+                  color: isSelected ? accent : cs.onSurfaceVariant,
                   size: 20,
                 ),
               ],
             ),
             const SizedBox(height: 10),
-            // The Live UI Mockup
             preview,
             const SizedBox(height: 10),
             Text(
@@ -507,8 +751,7 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
     );
   }
 
-  // Pure Dart visual mockup: Horizontal Swipe with Carousel & Page Dots
-  Widget _buildHorizontalMockup(ColorScheme cs) {
+  Widget _buildHorizontalMockup(ColorScheme cs, Color accent) {
     return Container(
       height: 140,
       decoration: BoxDecoration(
@@ -519,7 +762,6 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
       padding: const EdgeInsets.all(8),
       child: Column(
         children: [
-          // Mini search pill
           Container(
             height: 14,
             decoration: BoxDecoration(
@@ -534,11 +776,10 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          // Mini Horizontal Carousel page with side arrows
           Expanded(
             child: Row(
               children: [
-                Icon(Icons.chevron_left_rounded, size: 14, color: cs.primary),
+                Icon(Icons.chevron_left_rounded, size: 14, color: accent),
                 Expanded(
                   child: GridView.count(
                     crossAxisCount: 3,
@@ -552,24 +793,23 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
                           height: 16,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: cs.primary.withValues(alpha: 0.22),
+                            color: accent.withValues(alpha: 0.22),
                           ),
                           child: Icon(
                             Icons.apps,
                             size: 10,
-                            color: cs.primary,
+                            color: accent,
                           ),
                         ),
                       );
                     }),
                   ),
                 ),
-                Icon(Icons.chevron_right_rounded, size: 14, color: cs.primary),
+                Icon(Icons.chevron_right_rounded, size: 14, color: accent),
               ],
             ),
           ),
           const SizedBox(height: 4),
-          // 3 Page Dots indicator
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -577,7 +817,7 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
                 width: 10,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: cs.primary,
+                  color: accent,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -606,8 +846,7 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
     );
   }
 
-  // Pure Dart visual mockup: Vertical Continuous Scroll with A-Z alphabet track
-  Widget _buildVerticalMockup(ColorScheme cs) {
+  Widget _buildVerticalMockup(ColorScheme cs, Color accent) {
     return Container(
       height: 140,
       decoration: BoxDecoration(
@@ -618,7 +857,6 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
       padding: const EdgeInsets.all(8),
       child: Column(
         children: [
-          // Mini search pill
           Container(
             height: 14,
             decoration: BoxDecoration(
@@ -633,7 +871,6 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          // Mini vertical list with A-Z alphabet rail
           Expanded(
             child: Row(
               children: [
@@ -641,47 +878,44 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Letter A
                       Text(
                         'A',
                         style: TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.bold,
-                          color: cs.primary,
+                          color: accent,
                         ),
                       ),
                       Row(
                         children: [
-                          _miniCircleIcon(cs),
+                          _miniCircleIcon(accent),
                           const SizedBox(width: 4),
-                          _miniCircleIcon(cs),
+                          _miniCircleIcon(accent),
                           const SizedBox(width: 4),
-                          _miniCircleIcon(cs),
+                          _miniCircleIcon(accent),
                         ],
                       ),
                       const SizedBox(height: 4),
-                      // Letter B
                       Text(
                         'B',
                         style: TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.bold,
-                          color: cs.primary,
+                          color: accent,
                         ),
                       ),
                       Row(
                         children: [
-                          _miniCircleIcon(cs),
+                          _miniCircleIcon(accent),
                           const SizedBox(width: 4),
-                          _miniCircleIcon(cs),
+                          _miniCircleIcon(accent),
                           const SizedBox(width: 4),
-                          _miniCircleIcon(cs),
+                          _miniCircleIcon(accent),
                         ],
                       ),
                     ],
                   ),
                 ),
-                // A-Z Alphabet track
                 Container(
                   width: 10,
                   decoration: BoxDecoration(
@@ -691,11 +925,44 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      Text('A', style: TextStyle(fontSize: 6, fontWeight: FontWeight.bold, color: cs.primary)),
-                      Text('•', style: TextStyle(fontSize: 6, color: cs.onSurfaceVariant)),
-                      Text('M', style: TextStyle(fontSize: 6, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant)),
-                      Text('•', style: TextStyle(fontSize: 6, color: cs.onSurfaceVariant)),
-                      Text('Z', style: TextStyle(fontSize: 6, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant)),
+                      Text(
+                        'A',
+                        style: TextStyle(
+                          fontSize: 6,
+                          fontWeight: FontWeight.bold,
+                          color: accent,
+                        ),
+                      ),
+                      Text(
+                        '•',
+                        style: TextStyle(
+                          fontSize: 6,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      Text(
+                        'M',
+                        style: TextStyle(
+                          fontSize: 6,
+                          fontWeight: FontWeight.bold,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      Text(
+                        '•',
+                        style: TextStyle(
+                          fontSize: 6,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      Text(
+                        'Z',
+                        style: TextStyle(
+                          fontSize: 6,
+                          fontWeight: FontWeight.bold,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -703,22 +970,21 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
             ),
           ),
           const SizedBox(height: 2),
-          // Scroll down indicator
-          Icon(Icons.keyboard_arrow_down, size: 14, color: cs.primary),
+          Icon(Icons.keyboard_arrow_down, size: 14, color: accent),
         ],
       ),
     );
   }
 
-  Widget _miniCircleIcon(ColorScheme cs) {
+  Widget _miniCircleIcon(Color accent) {
     return Container(
       width: 14,
       height: 14,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: cs.primary.withValues(alpha: 0.22),
+        color: accent.withValues(alpha: 0.22),
       ),
-      child: Icon(Icons.apps, size: 8, color: cs.primary),
+      child: Icon(Icons.apps, size: 8, color: accent),
     );
   }
 }
@@ -801,6 +1067,9 @@ class _AppsPrivacySettingsSubscreenState
 
   @override
   Widget build(BuildContext context) {
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
+
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
@@ -811,38 +1080,59 @@ class _AppsPrivacySettingsSubscreenState
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
+              padding: const EdgeInsets.only(bottom: 32),
               children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.notifications_outlined),
-                  title: const Text('Notification Dots'),
-                  subtitle: const Text(
-                    'Show badge on app icons for unread notifications',
-                  ),
-                  value: _notificationDots,
-                  onChanged: _toggleNotificationDots,
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.visibility_outlined),
-                  title: const Text('Show Hidden Apps'),
-                  subtitle: const Text(
-                    'View apps you have hidden from the drawer',
-                  ),
-                  value: _showHiddenApps,
-                  onChanged: _toggleShowHiddenApps,
-                ),
-                ListTile(
-                  leading: const Icon(Icons.lock_outline_rounded),
-                  title: const Text('App Lock'),
-                  subtitle: const Text(
-                    'Require your PIN before opening selected apps',
-                  ),
-                  trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const AppLockScreen(),
+                const OemSectionHeader(title: 'Apps & badges'),
+                OemSettingsCard(
+                  children: [
+                    SwitchListTile(
+                      secondary: const _OemLeadingIcon(
+                        Icons.notifications_outlined,
+                      ),
+                      title: const Text('Notification Dots'),
+                      subtitle: const Text(
+                        'Show badge on app icons for unread notifications',
+                      ),
+                      activeThumbColor: oem.isOneUi ? Colors.white : null,
+                      activeTrackColor: accent,
+                      value: _notificationDots,
+                      onChanged: _toggleNotificationDots,
                     ),
-                  ),
+                    SwitchListTile(
+                      secondary: const _OemLeadingIcon(
+                        Icons.visibility_outlined,
+                      ),
+                      title: const Text('Show Hidden Apps'),
+                      subtitle: const Text(
+                        'View apps you have hidden from the drawer',
+                      ),
+                      activeThumbColor: oem.isOneUi ? Colors.white : null,
+                      activeTrackColor: accent,
+                      value: _showHiddenApps,
+                      onChanged: _toggleShowHiddenApps,
+                    ),
+                  ],
+                ),
+                const OemSectionHeader(title: 'Security'),
+                OemSettingsCard(
+                  children: [
+                    ListTile(
+                      leading: const _OemLeadingIcon(
+                        Icons.lock_outline_rounded,
+                      ),
+                      title: const Text('App Lock'),
+                      subtitle: const Text(
+                        'Require your PIN before opening selected apps',
+                      ),
+                      trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const AppLockScreen(),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -892,46 +1182,84 @@ class _AppearanceSettingsSubscreenState
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      appBar: AppBar(
-        title: const Text('Appearance'),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.palette_outlined),
-                  title: const Text('Dynamic Theming (Material You)'),
-                  subtitle: const Text(
-                    'Adapt launcher colors to wallpaper. Pure OLED black when off',
-                  ),
-                  value: _dynamicTheming,
-                  onChanged: _toggleDynamicTheming,
+    return ListenableBuilder(
+      listenable: OemStyleService.instance,
+      builder: (context, _) {
+        final oem = OemStyleService.instance;
+        final accent = oem.accentColor(context);
+        final allowDynamic = oem.allowDynamicColors;
+
+        return Scaffold(
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          appBar: AppBar(
+            title: const Text('Appearance'),
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+          ),
+          body: _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : ListView(
+                  padding: const EdgeInsets.only(bottom: 32),
+                  children: [
+                    const OemSectionHeader(title: 'Theming'),
+                    OemSettingsCard(
+                      children: [
+                        SwitchListTile(
+                          secondary: const _OemLeadingIcon(
+                            Icons.palette_outlined,
+                          ),
+                          title: const Text('Dynamic Theming (Material You)'),
+                          subtitle: Text(
+                            allowDynamic
+                                ? 'Adapt launcher colors to wallpaper. Pure OLED black when off'
+                                : 'Only available in Stock Android style (currently ${oem.effectiveStyle.displayName})',
+                          ),
+                          activeThumbColor: oem.isOneUi ? Colors.white : null,
+                          activeTrackColor: accent,
+                          value: allowDynamic ? _dynamicTheming : false,
+                          onChanged: allowDynamic
+                              ? _toggleDynamicTheming
+                              : null,
+                        ),
+                      ],
+                    ),
+                    const OemSectionHeader(title: 'Customise'),
+                    OemSettingsCard(
+                      children: [
+                        ListTile(
+                          leading: const _OemLeadingIcon(
+                            Icons.wallpaper_outlined,
+                          ),
+                          title: const Text('Wallpaper & style'),
+                          subtitle: const Text(
+                            'Change wallpaper and color palette',
+                          ),
+                          trailing: const Icon(
+                            Icons.arrow_forward_ios,
+                            size: 16,
+                          ),
+                          onTap: () {
+                            Navigator.of(context).pushNamed('/wallpaper');
+                          },
+                        ),
+                        ListTile(
+                          leading: const _OemLeadingIcon(Icons.apps_outlined),
+                          title: const Text('Edit Icon Shape'),
+                          subtitle: const Text('Change app icon shape style'),
+                          trailing: const Icon(
+                            Icons.arrow_forward_ios,
+                            size: 16,
+                          ),
+                          onTap: () {
+                            LauncherService.openEditIconsActivity();
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                ListTile(
-                  leading: const Icon(Icons.wallpaper_outlined),
-                  title: const Text('Wallpaper & style'),
-                  subtitle: const Text('Change wallpaper and color palette'),
-                  trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                  onTap: () {
-                    Navigator.of(context).pushNamed('/wallpaper');
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.apps_outlined),
-                  title: const Text('Edit Icon Shape'),
-                  subtitle: const Text('Change app icon shape style'),
-                  trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                  onTap: () {
-                    LauncherService.openEditIconsActivity();
-                  },
-                ),
-              ],
-            ),
+        );
+      },
     );
   }
 }
@@ -1003,6 +1331,9 @@ class _PerformanceSettingsSubscreenState
 
   @override
   Widget build(BuildContext context) {
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
+
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
@@ -1013,15 +1344,23 @@ class _PerformanceSettingsSubscreenState
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
+              padding: const EdgeInsets.only(bottom: 32),
               children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.memory_rounded),
-                  title: const Text('Lightweight mode'),
-                  subtitle: const Text(
-                    'Reduce image caching and background loading for low-RAM devices',
-                  ),
-                  value: _lightweightMode,
-                  onChanged: _toggleLightweightMode,
+                const OemSectionHeader(title: 'Memory & caching'),
+                OemSettingsCard(
+                  children: [
+                    SwitchListTile(
+                      secondary: const _OemLeadingIcon(Icons.memory_rounded),
+                      title: const Text('Lightweight mode'),
+                      subtitle: const Text(
+                        'Reduce image caching and background loading for low-RAM devices',
+                      ),
+                      activeThumbColor: oem.isOneUi ? Colors.white : null,
+                      activeTrackColor: accent,
+                      value: _lightweightMode,
+                      onChanged: _toggleLightweightMode,
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1039,6 +1378,9 @@ class GridSizeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surface = Theme.of(context).colorScheme.surface;
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
+
     return Scaffold(
       backgroundColor: surface,
       appBar: AppBar(
@@ -1047,23 +1389,26 @@ class GridSizeScreen extends StatelessWidget {
         surfaceTintColor: Colors.transparent,
       ),
       body: ListView(
-        children: [3, 4, 5, 6].map((cols) {
-          final isSelected = cols == currentColumns;
-          return ListTile(
-            title: Text('$cols Columns'),
-            trailing: isSelected
-                ? Icon(
-                    Icons.check,
-                    color: Theme.of(context).colorScheme.primary,
-                  )
-                : null,
-            onTap: () async {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setInt('grid_columns', cols);
-              if (context.mounted) Navigator.pop(context);
-            },
-          );
-        }).toList(),
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          const OemSectionHeader(title: 'Columns'),
+          OemSettingsCard(
+            children: [3, 4, 5, 6].map((cols) {
+              final isSelected = cols == currentColumns;
+              return ListTile(
+                title: Text('$cols Columns'),
+                trailing: isSelected
+                    ? Icon(Icons.check_rounded, color: accent)
+                    : null,
+                onTap: () async {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setInt('grid_columns', cols);
+                  if (context.mounted) Navigator.pop(context);
+                },
+              );
+            }).toList(),
+          ),
+        ],
       ),
     );
   }
@@ -1116,6 +1461,9 @@ class _NavigationGesturesSettingsSubscreenState
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final accent = oem.accentColor(context);
+
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(
@@ -1133,96 +1481,91 @@ class _NavigationGesturesSettingsSubscreenState
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.only(bottom: 24),
+              padding: const EdgeInsets.only(bottom: 32),
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                  child: Text(
-                    'CLOSE-APP ANIMATION',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.8,
-                      color: cs.primary,
+                const OemSectionHeader(title: 'Close-app animation'),
+                OemSettingsCard(
+                  children: [
+                    ListTile(
+                      leading: const _OemLeadingIcon(Icons.animation_rounded),
+                      title: const Text('Close-app animation style'),
+                      subtitle: Text(
+                        'Current: ${_nav.effectiveSpec.title} • Tap to preview & choose',
+                      ),
+                      trailing: FilledButton.tonal(
+                        onPressed: () => _openDemo(),
+                        child: const Text('See demo'),
+                      ),
+                      onTap: () => _openDemo(),
                     ),
-                  ),
+                  ],
                 ),
-                ListTile(
-                  leading: const Icon(Icons.animation_rounded),
-                  title: const Text('Close-app animation style'),
-                  subtitle: Text(
-                    'Current: ${_nav.effectiveSpec.title} • Tap to preview & choose',
-                  ),
-                  trailing: FilledButton.tonal(
-                    onPressed: () => _openDemo(),
-                    child: const Text('See demo'),
-                  ),
-                  onTap: () => _openDemo(),
+                const OemSectionHeader(
+                  title: 'Gesture & NavContract (off by default)',
                 ),
-                const Divider(height: 24),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                  child: Text(
-                    'GESTURE & NAVCONTRACT (OFF BY DEFAULT)',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.8,
-                      color: cs.primary,
+                OemSettingsCard(
+                  children: [
+                    SwitchListTile(
+                      secondary: const _OemLeadingIcon(Icons.blur_on_rounded),
+                      title: const Text('Icon coordination with blur'),
+                      subtitle: const Text(
+                        'Experimental: anchor return settle to last opened icon with Gaussian blur',
+                      ),
+                      activeThumbColor: oem.isOneUi ? Colors.white : null,
+                      activeTrackColor: accent,
+                      value: _nav.iconCoordinationBlurEnabled,
+                      onChanged: (val) async {
+                        await _nav.setIconCoordinationBlurEnabled(val);
+                        if (mounted) setState(() {});
+                        widget.onSettingsChanged?.call();
+                      },
                     ),
-                  ),
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.blur_on_rounded),
-                  title: const Text('Icon coordination with blur'),
-                  subtitle: const Text(
-                    'Experimental: anchor return settle to last opened icon with Gaussian blur',
-                  ),
-                  value: _nav.iconCoordinationBlurEnabled,
-                  onChanged: (val) async {
-                    await _nav.setIconCoordinationBlurEnabled(val);
-                    if (mounted) setState(() {});
-                    widget.onSettingsChanged?.call();
-                  },
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.gesture_rounded),
-                  title: const Text('GestureNavContract reporting'),
-                  subtitle: const Text(
-                    'Experimental: reply to SystemUI gesture_nav_contract_v1 with icon bounds',
-                  ),
-                  value: _nav.gestureNavContractEnabled,
-                  onChanged: (val) async {
-                    await _nav.setGestureNavContractEnabled(val);
-                    if (mounted) setState(() {});
-                    widget.onSettingsChanged?.call();
-                  },
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.deblur_rounded),
-                  title: const Text('Return backdrop blur'),
-                  subtitle: const Text(
-                    'Apply a brief blur settle on any close-app animation style',
-                  ),
-                  value: _nav.returnBlurEnabled,
-                  onChanged: (val) async {
-                    await _nav.setReturnBlurEnabled(val);
-                    if (mounted) setState(() {});
-                    widget.onSettingsChanged?.call();
-                  },
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.memory_rounded),
-                  title: const Text('Keep launcher warm while app is open'),
-                  subtitle: const Text(
-                    'Use short foreground service to prevent Android freezing home activity',
-                  ),
-                  value: _nav.keepLauncherWarmEnabled,
-                  onChanged: (val) async {
-                    await _nav.setKeepLauncherWarmEnabled(val);
-                    if (mounted) setState(() {});
-                    widget.onSettingsChanged?.call();
-                  },
+                    SwitchListTile(
+                      secondary: const _OemLeadingIcon(Icons.gesture_rounded),
+                      title: const Text('GestureNavContract reporting'),
+                      subtitle: const Text(
+                        'Experimental: reply to SystemUI gesture_nav_contract_v1 with icon bounds',
+                      ),
+                      activeThumbColor: oem.isOneUi ? Colors.white : null,
+                      activeTrackColor: accent,
+                      value: _nav.gestureNavContractEnabled,
+                      onChanged: (val) async {
+                        await _nav.setGestureNavContractEnabled(val);
+                        if (mounted) setState(() {});
+                        widget.onSettingsChanged?.call();
+                      },
+                    ),
+                    SwitchListTile(
+                      secondary: const _OemLeadingIcon(Icons.deblur_rounded),
+                      title: const Text('Return backdrop blur'),
+                      subtitle: const Text(
+                        'Apply a brief blur settle on any close-app animation style',
+                      ),
+                      activeThumbColor: oem.isOneUi ? Colors.white : null,
+                      activeTrackColor: accent,
+                      value: _nav.returnBlurEnabled,
+                      onChanged: (val) async {
+                        await _nav.setReturnBlurEnabled(val);
+                        if (mounted) setState(() {});
+                        widget.onSettingsChanged?.call();
+                      },
+                    ),
+                    SwitchListTile(
+                      secondary: const _OemLeadingIcon(Icons.memory_rounded),
+                      title: const Text('Keep launcher warm while app is open'),
+                      subtitle: const Text(
+                        'Use short foreground service to prevent Android freezing home activity',
+                      ),
+                      activeThumbColor: oem.isOneUi ? Colors.white : null,
+                      activeTrackColor: accent,
+                      value: _nav.keepLauncherWarmEnabled,
+                      onChanged: (val) async {
+                        await _nav.setKeepLauncherWarmEnabled(val);
+                        if (mounted) setState(() {});
+                        widget.onSettingsChanged?.call();
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),
