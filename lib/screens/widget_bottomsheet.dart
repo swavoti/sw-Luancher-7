@@ -2,15 +2,20 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:material_3_expressive/material_3_expressive.dart';
+import 'package:installed_apps/app_info.dart';
+import 'package:installed_apps/installed_apps.dart';
 import 'package:swavoti/services/app_database_service.dart';
 import 'package:swavoti/widgets/widget_host.dart';
-import 'package:installed_apps/installed_apps.dart';
 
 class WidgetBottomSheet extends StatefulWidget {
   final Function(Map<String, dynamic>) onWidgetSelected;
+  final Map<String, AppInfo> appCache;
 
-  const WidgetBottomSheet({super.key, required this.onWidgetSelected});
+  const WidgetBottomSheet({
+    super.key,
+    required this.onWidgetSelected,
+    this.appCache = const {},
+  });
 
   @override
   State<WidgetBottomSheet> createState() => _WidgetBottomSheetState();
@@ -22,26 +27,12 @@ class _AppIdentity {
   const _AppIdentity(this.name, this.icon);
 }
 
-class _SheetRow {
-  final bool isHeader;
-  final String packageName;
-  final Map<String, dynamic>? widgetData;
-  final bool isLast;
-  const _SheetRow.header(this.packageName, {required this.isLast})
-    : isHeader = true,
-      widgetData = null;
-  const _SheetRow.widget(
-    this.packageName,
-    this.widgetData, {
-    required this.isLast,
-  }) : isHeader = false;
-}
-
 class _WidgetBottomSheetState extends State<WidgetBottomSheet> {
   final Map<String, List<Map<String, dynamic>>> _groupedWidgets = {};
   final Map<String, _AppIdentity> _appIdentity = {};
   final Set<String> _expandedPackages = {};
   final Set<String> _requestedAppIcons = {};
+  final Set<String> _loadingPreviewPackages = {};
   bool _loadingDone = false;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
@@ -50,11 +41,24 @@ class _WidgetBottomSheetState extends State<WidgetBottomSheet> {
   void initState() {
     super.initState();
     _searchController.addListener(() {
-      setState(
-        () => _searchQuery = _searchController.text.trim().toLowerCase(),
-      );
+      final next = _searchController.text.trim().toLowerCase();
+      if (next != _searchQuery) {
+        setState(() => _searchQuery = next);
+        if (next.isNotEmpty) {
+          for (final pkg in _filtered.keys) {
+            _ensurePackagePreviewsLoaded(pkg);
+          }
+        }
+      }
     });
-    _loadWidgetsIncremental();
+
+    final preloaded = WidgetHostController.instance.cachedCatalog;
+    if (preloaded != null) {
+      _populateCatalog(preloaded);
+      _loadingDone = true;
+    } else {
+      _loadCatalog();
+    }
   }
 
   @override
@@ -63,20 +67,52 @@ class _WidgetBottomSheetState extends State<WidgetBottomSheet> {
     super.dispose();
   }
 
-  Future<void> _loadWidgetsIncremental() async {
-    final all = await WidgetHostController.instance.getBudgetedCatalog();
-    if (!mounted) return;
-    setState(() {
-      for (final w in all) {
-        final pkg = w['providerPackage'] as String? ?? 'Unknown';
-        _groupedWidgets.putIfAbsent(pkg, () => []).add(w);
+  void _populateCatalog(List<Map<String, dynamic>> all) {
+    final grouped = <String, List<Map<String, dynamic>>>{};
+    for (final w in all) {
+      final pkg = w['providerPackage'] as String? ?? 'Unknown';
+      grouped.putIfAbsent(pkg, () => []).add(w);
+
+      if (!_appIdentity.containsKey(pkg)) {
+        final cachedApp = widget.appCache[pkg];
+        final nativeAppName = w['appName'] as String?;
+        final resolvedName =
+            (cachedApp?.name.isNotEmpty == true ? cachedApp!.name : null) ??
+            (nativeAppName != null && nativeAppName.isNotEmpty
+                ? nativeAppName
+                : pkg.split('.').last.replaceAll('_', ' '));
+        final cachedIcon =
+            AppDatabaseService.getCachedIcon(pkg) ?? cachedApp?.icon;
+        _appIdentity[pkg] = _AppIdentity(resolvedName, cachedIcon);
       }
-      _loadingDone = true;
-    });
-    unawaited(_hydrateAppIdentities());
+    }
+
+    final sortedKeys = grouped.keys.toList()
+      ..sort((a, b) {
+        final nameA = (_appIdentity[a]?.name ?? a).toLowerCase();
+        final nameB = (_appIdentity[b]?.name ?? b).toLowerCase();
+        return nameA.compareTo(nameB);
+      });
+
+    _groupedWidgets
+      ..clear()
+      ..addEntries(sortedKeys.map((k) => MapEntry(k, grouped[k]!)));
   }
 
-  Future<void> _hydrateAppIdentities() async {
+  Future<void> _loadCatalog() async {
+    final all = await WidgetHostController.instance.preloadCatalog();
+    if (!mounted) return;
+    setState(() {
+      _populateCatalog(all);
+      _loadingDone = true;
+    });
+    if (_groupedWidgets.values.any((list) =>
+        list.any((w) => (w['appName'] as String?)?.isNotEmpty != true))) {
+      unawaited(_hydrateMissingAppLabels());
+    }
+  }
+
+  Future<void> _hydrateMissingAppLabels() async {
     try {
       final apps = await InstalledApps.getInstalledApps(
         excludeSystemApps: false,
@@ -87,9 +123,10 @@ class _WidgetBottomSheetState extends State<WidgetBottomSheet> {
       setState(() {
         for (final packageName in _groupedWidgets.keys) {
           final app = appsByPackage[packageName];
+          if (app == null) continue;
           final existing = _appIdentity[packageName];
           _appIdentity[packageName] = _AppIdentity(
-            app?.name ?? existing?.name ?? packageName.split('.').last,
+            app.name,
             existing?.icon,
           );
         }
@@ -120,6 +157,23 @@ class _WidgetBottomSheetState extends State<WidgetBottomSheet> {
     }
   }
 
+  void _ensurePackagePreviewsLoaded(String packageName) {
+    if (WidgetHostController.instance.hasLoadedPackagePreviews(packageName)) {
+      return;
+    }
+    if (!_loadingPreviewPackages.add(packageName)) return;
+    unawaited(() async {
+      try {
+        await WidgetHostController.instance.loadPreviewsForPackage(packageName);
+      } finally {
+        _loadingPreviewPackages.remove(packageName);
+        if (mounted) {
+          setState(() {});
+        }
+      }
+    }());
+  }
+
   Map<String, List<Map<String, dynamic>>> get _filtered {
     if (_searchQuery.isEmpty) return _groupedWidgets;
     final result = <String, List<Map<String, dynamic>>>{};
@@ -139,194 +193,175 @@ class _WidgetBottomSheetState extends State<WidgetBottomSheet> {
     return result;
   }
 
-  List<_SheetRow> _flatten(Map<String, List<Map<String, dynamic>>> filtered) {
-    final rows = <_SheetRow>[];
-    final keys = filtered.keys.toList();
-    for (var i = 0; i < keys.length; i++) {
-      final pkg = keys[i];
-      final widgetsForApp = filtered[pkg]!;
-      final isLastGroup = i == keys.length - 1;
-      final expanded =
-          _searchQuery.isNotEmpty || _expandedPackages.contains(pkg);
-      rows.add(_SheetRow.header(pkg, isLast: isLastGroup));
-      if (expanded) {
-        for (var w = 0; w < widgetsForApp.length; w++) {
-          rows.add(
-            _SheetRow.widget(
-              pkg,
-              widgetsForApp[w],
-              isLast: isLastGroup && w == widgetsForApp.length - 1,
-            ),
-          );
-        }
+  void _togglePackage(String pkg) {
+    final willExpand = !_expandedPackages.contains(pkg);
+    setState(() {
+      if (willExpand) {
+        _expandedPackages.add(pkg);
+      } else {
+        _expandedPackages.remove(pkg);
       }
+    });
+    if (willExpand) {
+      _ensurePackagePreviewsLoaded(pkg);
     }
-    return rows;
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final filtered = _filtered;
-    final rows = _flatten(filtered);
+    final packageKeys = filtered.keys.toList();
 
-    final childContent = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final searchBarFill = isDark
+        ? Colors.white.withValues(alpha: 0.18)
+        : cs.surfaceContainerHighest.withValues(alpha: 0.88);
+    final searchBarBorder = isDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : cs.outlineVariant.withValues(alpha: 0.3);
+    final sheetBackground =
+        isDark ? const Color(0xFF1E1E20) : cs.surfaceContainerLow;
+
+    return Column(
       children: [
-        const SizedBox(height: 28),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Row(
-            children: [
-              Text(
-                'Widgets',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              if (_loadingDone) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: cs.secondaryContainer,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    '${_groupedWidgets.values.fold(0, (s, l) => s + l.length)}',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: cs.onSecondaryContainer,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: TextField(
-            controller: _searchController,
-            textInputAction: TextInputAction.search,
-            style: TextStyle(fontSize: 16, color: cs.onSurface),
-            decoration: InputDecoration(
-              hintText: 'Search widgets',
-              hintStyle: TextStyle(color: cs.onSurfaceVariant.withValues(alpha: 0.7)),
-              prefixIcon: Icon(
-                Icons.search_rounded,
-                color: cs.onSurfaceVariant,
-                size: 20,
+          child: Container(
+            height: 50,
+            decoration: BoxDecoration(
+              color: searchBarFill,
+              borderRadius: BorderRadius.circular(25),
+              border: Border.all(color: searchBarBorder, width: 0.8),
+            ),
+            child: TextField(
+              controller: _searchController,
+              textInputAction: TextInputAction.search,
+              style: TextStyle(
+                fontSize: 17,
+                color: isDark ? Colors.white : cs.onSurface,
               ),
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: Icon(
-                        Icons.close_rounded,
-                        size: 18,
-                        color: cs.onSurfaceVariant,
+              decoration: InputDecoration(
+                hintText: 'Search',
+                hintStyle: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w400,
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.72)
+                      : cs.onSurfaceVariant,
+                ),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: Icon(
+                          Icons.close_rounded,
+                          size: 20,
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.8)
+                              : cs.onSurfaceVariant,
+                        ),
+                        onPressed: () => _searchController.clear(),
+                      )
+                    : Icon(
+                        Icons.search_rounded,
+                        size: 22,
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.72)
+                            : cs.onSurfaceVariant,
                       ),
-                      onPressed: () => _searchController.clear(),
-                    )
-                  : null,
-              filled: true,
-              fillColor: cs.surfaceContainerHighest.withValues(alpha: 0.6),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 12,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(50),
-                borderSide: BorderSide.none,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(50),
-                borderSide: BorderSide.none,
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(50),
-                borderSide: BorderSide(color: cs.primary, width: 1.5),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 13,
+                ),
               ),
             ),
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         Expanded(
-          child: !_loadingDone
-              ? const Center(child: M3EProgressIndicator.circular())
-              : rows.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.search_off_rounded,
-                        size: 48,
-                        color: cs.onSurfaceVariant.withValues(alpha: 0.4),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            child: Container(
+              width: double.infinity,
+              color: sheetBackground,
+              child: !_loadingDone
+                  ? const SizedBox.shrink()
+                  : packageKeys.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.search_off_rounded,
+                            size: 44,
+                            color: cs.onSurfaceVariant.withValues(alpha: 0.45),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'No widgets found',
+                            style: TextStyle(
+                              color: cs.onSurfaceVariant,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'No widgets found',
-                        style: TextStyle(
-                          color: cs.onSurfaceVariant,
-                          fontSize: 15,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              : ListView.builder(
-                  physics: const ClampingScrollPhysics(),
-                  scrollCacheExtent: const ScrollCacheExtent.pixels(400),
-                  padding: const EdgeInsets.only(bottom: 32),
-                  itemCount: rows.length,
-                  itemBuilder: (context, index) {
-                    final row = rows[index];
-                    if (row.isHeader) {
-                      if (_appIdentity[row.packageName]?.icon == null) {
-                        _requestAppIcon(row.packageName);
-                      }
-                      return _AppWidgetHeader(
-                        identity: _appIdentity[row.packageName],
-                        packageName: row.packageName,
-                        count: filtered[row.packageName]?.length ?? 0,
-                        expanded:
+                    )
+                  : ListView.builder(
+                      physics: const ClampingScrollPhysics(),
+                      scrollCacheExtent: const ScrollCacheExtent.pixels(480),
+                      padding: const EdgeInsets.only(top: 8, bottom: 32),
+                      itemCount: packageKeys.length,
+                      itemBuilder: (context, index) {
+                        final pkg = packageKeys[index];
+                        final widgetsForApp = filtered[pkg]!;
+                        if (_appIdentity[pkg]?.icon == null) {
+                          _requestAppIcon(pkg);
+                        }
+                        final expanded =
                             _searchQuery.isNotEmpty ||
-                            _expandedPackages.contains(row.packageName),
-                        onTap: _searchQuery.isNotEmpty
-                            ? null
-                            : () => setState(() {
-                                if (!_expandedPackages.add(row.packageName)) {
-                                  _expandedPackages.remove(row.packageName);
-                                }
-                              }),
-                      );
-                    }
-                    return _DraggableWidgetRow(
-                      widgetData: row.widgetData!,
-                      onWidgetSelected: widget.onWidgetSelected,
-                      showDivider:
-                          row.isLast == false &&
-                          index + 1 < rows.length &&
-                          rows[index + 1].isHeader,
-                    );
-                  },
-                ),
+                            _expandedPackages.contains(pkg);
+                        final isLast = index == packageKeys.length - 1;
+
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _AppWidgetHeader(
+                              identity: _appIdentity[pkg],
+                              packageName: pkg,
+                              count: widgetsForApp.length,
+                              onTap: _searchQuery.isNotEmpty
+                                  ? null
+                                  : () => _togglePackage(pkg),
+                            ),
+                            if (expanded)
+                              _ExpandedWidgetsCard(
+                                packageName: pkg,
+                                widgets: widgetsForApp,
+                                onWidgetSelected: widget.onWidgetSelected,
+                              )
+                            else if (!isLast)
+                              Divider(
+                                height: 1,
+                                thickness: 0.7,
+                                indent: 74,
+                                endIndent: 20,
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.12)
+                                    : cs.outlineVariant.withValues(alpha: 0.35),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+            ),
+          ),
         ),
       ],
-    );
-
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: Container(
-        height: MediaQuery.of(context).size.height,
-        color: cs.surfaceContainerLow,
-        child: childContent,
-      ),
     );
   }
 }
@@ -335,14 +370,12 @@ class _AppWidgetHeader extends StatelessWidget {
   final _AppIdentity? identity;
   final String packageName;
   final int count;
-  final bool expanded;
   final VoidCallback? onTap;
 
   const _AppWidgetHeader({
     required this.identity,
     required this.packageName,
     required this.count,
-    required this.expanded,
     required this.onTap,
   });
 
@@ -353,86 +386,207 @@ class _AppWidgetHeader extends StatelessWidget {
         identity?.name ?? packageName.split('.').last.replaceAll('_', ' ');
     final icon = identity?.icon;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(14),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(
-              children: [
-                if (icon != null)
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.memory(
-                      icon,
-                      width: 50,
-                      height: 50,
-                      fit: BoxFit.cover,
-                      cacheWidth: 100,
-                      gaplessPlayback: true,
-                      filterQuality: FilterQuality.medium,
-                    ),
-                  )
-                else
-                  Container(
-                    width: 50,
-                    height: 50,
-                    decoration: BoxDecoration(
-                      color: cs.primaryContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      Icons.widgets_rounded,
-                      color: cs.onPrimaryContainer,
-                      size: 26,
-                    ),
-                  ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    name,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: cs.onSurface,
-                    ),
-                  ),
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        child: Row(
+          children: [
+            if (icon != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: Image.memory(
+                  icon,
+                  width: 38,
+                  height: 38,
+                  fit: BoxFit.cover,
+                  cacheWidth: 96,
+                  gaplessPlayback: true,
+                  filterQuality: FilterQuality.medium,
                 ),
-                Icon(
-                  expanded
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  color: cs.onSurfaceVariant,
+              )
+            else
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer,
+                  borderRadius: BorderRadius.circular(11),
                 ),
-              ],
+                child: Icon(
+                  Icons.widgets_rounded,
+                  color: cs.onPrimaryContainer,
+                  size: 20,
+                ),
+              ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                name,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w400,
+                  color: cs.onSurface,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-          ),
+            const SizedBox(width: 12),
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+                color: cs.onSurfaceVariant.withValues(alpha: 0.78),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _DraggableWidgetRow extends StatelessWidget {
-  final Map<String, dynamic> widgetData;
+class _ExpandedWidgetsCard extends StatelessWidget {
+  final String packageName;
+  final List<Map<String, dynamic>> widgets;
   final Function(Map<String, dynamic>) onWidgetSelected;
-  final bool showDivider;
 
-  const _DraggableWidgetRow({
-    required this.widgetData,
+  const _ExpandedWidgetsCard({
+    required this.packageName,
+    required this.widgets,
     required this.onWidgetSelected,
-    required this.showDivider,
   });
+
+  List<List<Map<String, dynamic>>> _buildRows() {
+    final rows = <List<Map<String, dynamic>>>[];
+    final pendingSmall = <Map<String, dynamic>>[];
+
+    for (final w in widgets) {
+      final (spanX, _) = WidgetHostController.defaultSpanForWidgetData(
+        w,
+        columns: 4,
+        rows: 5,
+      );
+      if (spanX <= 2) {
+        pendingSmall.add(w);
+        if (pendingSmall.length == 2) {
+          rows.add(List<Map<String, dynamic>>.from(pendingSmall));
+          pendingSmall.clear();
+        }
+      } else {
+        if (pendingSmall.isNotEmpty) {
+          rows.add(List<Map<String, dynamic>>.from(pendingSmall));
+          pendingSmall.clear();
+        }
+        rows.add([w]);
+      }
+    }
+    if (pendingSmall.isNotEmpty) {
+      rows.add(pendingSmall);
+    }
+    return rows;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final cardColor =
+        isDark ? const Color(0xFF3A3A3D) : cs.surfaceContainerHigh;
+
+    final distinctLabels = widgets
+        .map((w) => (w['label'] as String? ?? 'Widget').trim())
+        .toSet();
+    final sharedTitle =
+        distinctLabels.length == 1 ? distinctLabels.first : null;
+    final rows = _buildRows();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 14),
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: cardColor,
+          borderRadius: BorderRadius.circular(28),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (sharedTitle != null) ...[
+              Text(
+                sharedTitle,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurface,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 18),
+            ],
+            for (var r = 0; r < rows.length; r++) ...[
+              if (r > 0) const SizedBox(height: 22),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  for (final w in rows[r])
+                    Flexible(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: _OneUiWidgetPreviewTile(
+                          widgetData: w,
+                          showIndividualLabel: sharedTitle == null,
+                          onWidgetSelected: onWidgetSelected,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OneUiWidgetPreviewTile extends StatelessWidget {
+  final Map<String, dynamic> widgetData;
+  final bool showIndividualLabel;
+  final Function(Map<String, dynamic>) onWidgetSelected;
+
+  const _OneUiWidgetPreviewTile({
+    required this.widgetData,
+    required this.showIndividualLabel,
+    required this.onWidgetSelected,
+  });
+
+  Size _previewBoxSize(int spanX, int spanY, double maxWidth) {
+    final unit = ((maxWidth - 48) / 4).clamp(52.0, 74.0);
+    final rawW = (unit * spanX).clamp(76.0, maxWidth - 44);
+    final rawH = (unit * spanY * 0.88).clamp(58.0, 168.0);
+    return Size(rawW, rawH);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+
+    final pkg = widgetData['providerPackage'] as String? ?? '';
+    final cls = widgetData['providerClass'] as String? ?? '';
     final label = widgetData['label'] as String? ?? 'Widget';
-    final previewBytes = widgetData['preview'] as Uint8List?;
+    final previewBytes =
+        WidgetHostController.instance.getCachedPreview(pkg, cls) ??
+        widgetData['preview'] as Uint8List?;
     final (defaultSpanX, defaultSpanY) =
         WidgetHostController.defaultSpanForWidgetData(
           widgetData,
@@ -440,10 +594,13 @@ class _DraggableWidgetRow extends StatelessWidget {
           rows: 5,
         );
 
+    final screenWidth = MediaQuery.of(context).size.width;
+    final boxSize = _previewBoxSize(defaultSpanX, defaultSpanY, screenWidth);
+
     final dragData = {
       'type': 'widget_preview',
-      'providerPackage': widgetData['providerPackage'],
-      'providerClass': widgetData['providerClass'],
+      'providerPackage': pkg,
+      'providerClass': cls,
       'label': label,
       'spanX': defaultSpanX,
       'spanY': defaultSpanY,
@@ -451,147 +608,99 @@ class _DraggableWidgetRow extends StatelessWidget {
       'defaultSpanY': defaultSpanY,
     };
 
-    final row = _WidgetRow(
-      label: label,
-      spanBadge: '$defaultSpanX × $defaultSpanY',
-      previewBytes: previewBytes,
-      primaryColor: cs.primary,
-      onTap: () => onWidgetSelected(widgetData),
+    final previewBox = Container(
+      width: boxSize.width,
+      height: boxSize.height,
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF141416) : cs.surface,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      child: previewBytes != null
+          ? Image.memory(
+              previewBytes,
+              fit: BoxFit.contain,
+              width: boxSize.width,
+              height: boxSize.height,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+            )
+          : Padding(
+              padding: const EdgeInsets.all(10),
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.75),
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
     );
 
-    return Column(
+    final tileContent = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        LongPressDraggable<Map<String, dynamic>>(
-          data: dragData,
-          delay: const Duration(milliseconds: 150),
-          rootOverlay: true,
-          onDragStarted: () => Navigator.pop(context),
-          feedback: Material(
-            color: Colors.transparent,
-            child: Opacity(
-              opacity: 0.85,
-              child: SizedBox(
-                width: MediaQuery.of(context).size.width - 64,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.2),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: row,
-                ),
-              ),
+        if (showIndividualLabel) ...[
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: cs.onSurface,
             ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-          childWhenDragging: Opacity(opacity: 0.3, child: row),
-          child: row,
+          const SizedBox(height: 8),
+        ],
+        InkWell(
+          onTap: () => onWidgetSelected(widgetData),
+          borderRadius: BorderRadius.circular(22),
+          child: previewBox,
         ),
-        if (showDivider)
-          Divider(
-            height: 1,
-            thickness: 1,
-            indent: 16,
-            endIndent: 16,
-            color: cs.outlineVariant.withValues(alpha: 0.4),
+        const SizedBox(height: 8),
+        Text(
+          '${defaultSpanX}x$defaultSpanY',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w400,
+            color: cs.onSurfaceVariant.withValues(alpha: 0.85),
           ),
+        ),
       ],
     );
-  }
-}
 
-class _WidgetRow extends StatelessWidget {
-  final String label;
-  final String spanBadge;
-  final Uint8List? previewBytes;
-  final Color primaryColor;
-  final VoidCallback onTap;
-
-  const _WidgetRow({
-    required this.label,
-    required this.spanBadge,
-    required this.previewBytes,
-    required this.primaryColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        child: Row(
-          children: [
-            Container(
-              width: 88,
-              height: 64,
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: previewBytes != null
-                  ? Image.memory(
-                      previewBytes!,
-                      fit: BoxFit.contain,
-                      cacheWidth: 176,
-                      gaplessPlayback: true,
-                      filterQuality: FilterQuality.low,
-                    )
-                  : Icon(
-                      Icons.crop_square_rounded,
-                      size: 32,
-                      color: cs.onSurfaceVariant.withValues(alpha: 0.5),
-                    ),
+    return LongPressDraggable<Map<String, dynamic>>(
+      data: dragData,
+      delay: const Duration(milliseconds: 150),
+      rootOverlay: true,
+      onDragStarted: () => Navigator.pop(context),
+      feedback: Material(
+        color: Colors.transparent,
+        child: Opacity(
+          opacity: 0.88,
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.3),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '$spanBadge • Resizable',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: cs.onSurfaceVariant,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              Icons.add_circle_outline_rounded,
-              color: primaryColor,
-              size: 22,
-            ),
-          ],
+            child: previewBox,
+          ),
         ),
       ),
+      childWhenDragging: Opacity(opacity: 0.3, child: tileContent),
+      child: tileContent,
     );
   }
 }

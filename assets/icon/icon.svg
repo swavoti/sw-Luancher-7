@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bgBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4FC3F7"/>
+      <stop offset="100%" stop-color="#1976D2"/>
+    </linearGradient>
+    <linearGradient id="bgCoral" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FF8A65"/>
+      <stop offset="100%" stop-color="#E53935"/>
+    </linearGradient>
+    <linearGradient id="bgMint" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#69F0AE"/>
+      <stop offset="100%" stop-color="#00897B"/>
+    </linearGradient>
+    <linearGradient id="bgPurple" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#CE93D8"/>
+      <stop offset="100%" stop-color="#7B1FA2"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="24" height="24" rx="8" fill="url(#bgBlue)"/>
+  <circle cx="18" cy="18" r="6" fill="#FFFFFF" fill-opacity="0.92"/>
+  <rect x="34" y="6" width="24" height="24" rx="8" fill="url(#bgCoral)"/>
+  <path d="M46 12 L52 24 H40 Z" fill="#FFFFFF" fill-opacity="0.92"/>
+  <rect x="6" y="34" width="24" height="24" rx="8" fill="url(#bgMint)"/>
+  <rect x="12" y="40" width="12" height="12" rx="3" fill="#FFFFFF" fill-opacity="0.92"/>
+  <rect x="34" y="34" width="24" height="24" rx="8" fill="url(#bgPurple)"/>
+  <path d="M40 46 L46 40 L52 46 L46 52 Z" fill="#FFFFFF" fill-opacity="0.92"/>
+</svg>

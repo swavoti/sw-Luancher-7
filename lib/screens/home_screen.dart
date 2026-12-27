@@ -55,6 +55,9 @@ class HomeScreenState extends State<HomeScreen>
   Offset? _openedFolderPos;
   int _openedFolderPageIndex = 0;
   PageController? _folderPageController;
+  bool _isRenamingFolderInline = false;
+  TextEditingController? _folderRenameController;
+  FocusNode? _folderRenameFocusNode;
   Offset? _dragStartPos;
 
   // Launcher3 contextual popup menu state
@@ -353,6 +356,8 @@ class HomeScreenState extends State<HomeScreen>
     _pageIndexNotifier.dispose();
     _workspaceController.dispose();
     _folderPageController?.dispose();
+    _folderRenameController?.dispose();
+    _folderRenameFocusNode?.dispose();
     super.dispose();
   }
 
@@ -2574,7 +2579,8 @@ class HomeScreenState extends State<HomeScreen>
     return IgnorePointer(
       ignoring: _isDragging,
       child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 150),
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
         opacity: _isDragging ? 0.0 : 1.0,
         child: Stack(
           children: [
@@ -2582,9 +2588,13 @@ class HomeScreenState extends State<HomeScreen>
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
+                  if (_isRenamingFolderInline) {
+                    _commitInlineFolderRename(folder);
+                  }
                   setState(() {
                     _openedFolderItem = null;
                     _openedFolderPos = null;
+                    _isRenamingFolderInline = false;
                   });
                 },
                 child: Container(color: Colors.black.withValues(alpha: 0.55)),
@@ -2594,12 +2604,12 @@ class HomeScreenState extends State<HomeScreen>
               left: left,
               top: top,
               child: TweenAnimationBuilder<double>(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutBack,
+                duration: const Duration(milliseconds: 380),
+                curve: Curves.easeOutCubic,
                 tween: Tween(begin: 0.0, end: 1.0),
                 builder: (context, anim, child) {
                   return Transform.scale(
-                    scale: 0.88 + 0.12 * anim,
+                    scale: 0.86 + 0.14 * anim,
                     alignment: _openedFolderPos != null &&
                             _openedFolderPos!.dy > screenSize.height * 0.5
                         ? Alignment.bottomCenter
@@ -2630,29 +2640,94 @@ class HomeScreenState extends State<HomeScreen>
                               child: Row(
                                 children: [
                                   Expanded(
-                                    child: Text(
-                                      folder.label.isNotEmpty
-                                          ? folder.label
-                                          : 'Folder',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleLarge
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                            color: folderTitleColor,
+                                    child: _isRenamingFolderInline
+                                        ? TextField(
+                                            controller: _folderRenameController,
+                                            focusNode: _folderRenameFocusNode,
+                                            autofocus: true,
+                                            textInputAction: TextInputAction.done,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleLarge
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                  color: folderTitleColor,
+                                                ),
+                                            cursorColor: folderTitleColor,
+                                            decoration: InputDecoration(
+                                              isDense: true,
+                                              hintText: 'Folder name',
+                                              hintStyle: TextStyle(
+                                                color: folderTitleColor
+                                                    .withValues(alpha: 0.5),
+                                              ),
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 6,
+                                                  ),
+                                              filled: true,
+                                              fillColor: folderTitleColor
+                                                  .withValues(alpha: 0.12),
+                                              border: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                borderSide: BorderSide.none,
+                                              ),
+                                              focusedBorder: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                borderSide: BorderSide(
+                                                  color: folderTitleColor
+                                                      .withValues(alpha: 0.45),
+                                                  width: 1.2,
+                                                ),
+                                              ),
+                                            ),
+                                            onSubmitted: (_) =>
+                                                _commitInlineFolderRename(
+                                                  folder,
+                                                ),
+                                          )
+                                        : GestureDetector(
+                                            onTap: () =>
+                                                _startInlineFolderRename(
+                                                  folder,
+                                                ),
+                                            child: Text(
+                                              folder.label.isNotEmpty
+                                                  ? folder.label
+                                                  : 'Folder',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .titleLarge
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.w600,
+                                                    color: folderTitleColor,
+                                                  ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
                                           ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
                                   ),
                                   IconButton(
                                     icon: Icon(
-                                      Icons.edit_outlined,
+                                      _isRenamingFolderInline
+                                          ? Icons.check_rounded
+                                          : Icons.edit_outlined,
                                       size: 20,
                                       color: folderTitleColor,
                                     ),
-                                    tooltip: 'Rename Folder',
-                                    onPressed: () => _renameFolder(folder),
+                                    tooltip: _isRenamingFolderInline
+                                        ? 'Save Name'
+                                        : 'Rename Folder',
+                                    onPressed: () {
+                                      if (_isRenamingFolderInline) {
+                                        _commitInlineFolderRename(folder);
+                                      } else {
+                                        _startInlineFolderRename(folder);
+                                      }
+                                    },
                                   ),
                                   IconButton(
                                     icon: Icon(
@@ -2663,6 +2738,7 @@ class HomeScreenState extends State<HomeScreen>
                                     tooltip: 'Close',
                                     onPressed: () {
                                       setState(() {
+                                        _isRenamingFolderInline = false;
                                         _openedFolderItem = null;
                                         _openedFolderPos = null;
                                       });
@@ -2934,38 +3010,43 @@ class HomeScreenState extends State<HomeScreen>
     );
   }
 
-  void _renameFolder(LauncherItem folder) {
-    final controller = TextEditingController(text: folder.label);
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rename Folder'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'Folder name'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final newName = controller.text.trim();
-              if (newName.isNotEmpty) {
-                setState(() {
-                  folder.label = newName;
-                });
-                _saveItems();
-              }
-              Navigator.pop(context);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+  void _startInlineFolderRename(LauncherItem folder) {
+    _folderRenameController ??= TextEditingController();
+    _folderRenameFocusNode ??= FocusNode();
+    _folderRenameController!.text = folder.label;
+    _folderRenameController!.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: folder.label.length,
     );
+    setState(() {
+      _isRenamingFolderInline = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _folderRenameFocusNode?.requestFocus();
+      }
+    });
+  }
+
+  void _commitInlineFolderRename(LauncherItem folder) {
+    final newName = (_folderRenameController?.text ?? '').trim();
+    setState(() {
+      if (newName.isNotEmpty) {
+        folder.label = newName;
+      }
+      _isRenamingFolderInline = false;
+    });
+    if (newName.isNotEmpty) {
+      _saveItems();
+    }
+  }
+
+  void _renameFolder(LauncherItem folder) {
+    setState(() {
+      _openedFolderItem = folder;
+      _openedFolderPageIndex = 0;
+    });
+    _startInlineFolderRename(folder);
   }
 
   void _hideContextMenu() {
@@ -3008,6 +3089,15 @@ class HomeScreenState extends State<HomeScreen>
       _contextMenuPos = Offset(itemX, itemY);
       _contextMenuSize = Size(itemW, itemH);
     });
+    if (item.type == 'app' && item.packageName.isNotEmpty) {
+      unawaited(
+        LauncherService.getAppShortcuts(item.packageName).then((_) {
+          if (mounted && _contextMenuItem?.id == item.id) {
+            setState(() {});
+          }
+        }),
+      );
+    }
   }
 
   Widget _buildLauncher3ContextMenu(BuildContext context) {
@@ -3032,47 +3122,238 @@ class HomeScreenState extends State<HomeScreen>
             ? oem.dividerColor(context)
             : cs.outlineVariant.withValues(alpha: 0.45));
 
-    const popupWidth = 196.0;
-    const popupHeight = 220.0;
+    final shortcuts = item.type == 'app'
+        ? (LauncherService.getCachedAppShortcuts(item.packageName) ?? const [])
+        : const <Map<String, dynamic>>[];
+    final double popupWidth = item.type == 'app' ? 254.0 : 204.0;
+    final double estimatedHeight = item.type == 'app'
+        ? (128.0 + shortcuts.length * 46.0)
+        : 220.0;
     final left = (pos.dx + (itemSize.width - popupWidth) / 2).clamp(
       16.0,
       screenSize.width - popupWidth - 16.0,
     );
     final showAbove = pos.dy > screenSize.height * 0.45;
     final top = (showAbove
-            ? pos.dy - popupHeight - 12.0
+            ? pos.dy - estimatedHeight - 12.0
             : pos.dy + itemSize.height + 12.0)
-        .clamp(48.0, screenSize.height - popupHeight - 20.0);
+        .clamp(48.0, screenSize.height - estimatedHeight - 20.0);
+
+    Widget buildFooterAction({
+      required IconData icon,
+      required String label,
+      required Color color,
+      required VoidCallback onTap,
+    }) {
+      return Expanded(
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 20, color: color),
+                const SizedBox(height: 4),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: color,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (item.type == 'app') {
+      final menuBody = Container(
+        width: popupWidth,
+        decoration: oem.contextMenuDecoration(context, forceDark: isOneUi),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(40, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      item.label,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w600,
+                        color: primaryTextColor,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    icon: Icon(
+                      Icons.info_outline_rounded,
+                      size: 20,
+                      color: primaryTextColor.withValues(alpha: 0.9),
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    tooltip: 'App info',
+                    onPressed: () {
+                      _hideContextMenu();
+                      LauncherService.openAppInfo(item.packageName);
+                    },
+                  ),
+                ],
+              ),
+            ),
+            if (shortcuts.isNotEmpty) ...[
+              for (final sc in shortcuts)
+                InkWell(
+                  onTap: () {
+                    final scId = sc['id'] as String? ?? '';
+                    _hideContextMenu();
+                    LauncherService.launchAppShortcut(item.packageName, scId);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.92),
+                            shape: BoxShape.circle,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          alignment: Alignment.center,
+                          child: sc['icon'] is Uint8List
+                              ? Image.memory(
+                                  sc['icon'] as Uint8List,
+                                  width: 24,
+                                  height: 24,
+                                  fit: BoxFit.contain,
+                                )
+                              : const Icon(
+                                  Icons.bolt_rounded,
+                                  size: 18,
+                                  color: Colors.black87,
+                                ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            sc['shortLabel'] as String? ?? '',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w400,
+                              color: primaryTextColor,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 4),
+            ],
+            Divider(height: 1, thickness: 0.8, color: dividerClr),
+            Container(
+              color: Colors.black.withValues(alpha: 0.18),
+              child: Row(
+                children: [
+                  buildFooterAction(
+                    icon: Icons.check_circle_outline_rounded,
+                    label: 'Select',
+                    color: primaryTextColor,
+                    onTap: () {
+                      _hideContextMenu();
+                      setState(() => _isWorkspaceOverviewMode = true);
+                    },
+                  ),
+                  buildFooterAction(
+                    icon: Icons.delete_outline_rounded,
+                    label: 'Remove',
+                    color: primaryTextColor,
+                    onTap: () {
+                      _hideContextMenu();
+                      _removeItem(item);
+                    },
+                  ),
+                  buildFooterAction(
+                    icon: Icons.remove_circle_outline_rounded,
+                    label: 'Uninstall',
+                    color: primaryTextColor,
+                    onTap: () {
+                      _hideContextMenu();
+                      LauncherService.uninstallApp(item.packageName);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
+      return Positioned(
+        left: left,
+        top: top,
+        child: IgnorePointer(
+          ignoring: _isDragging,
+          child: TweenAnimationBuilder<double>(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+            tween: Tween(begin: 0.0, end: 1.0),
+            builder: (context, anim, child) {
+              return Transform.scale(
+                scale: 0.86 + 0.14 * anim,
+                alignment:
+                    showAbove ? Alignment.bottomCenter : Alignment.topCenter,
+                child: Opacity(
+                  opacity: anim.clamp(0.0, 1.0),
+                  child: child,
+                ),
+              );
+            },
+            child: Material(
+              color: Colors.transparent,
+              elevation: style == OemStyle.stock ? 12 : 0,
+              shadowColor: Colors.black54,
+              borderRadius: BorderRadius.circular(menuRadius),
+              clipBehavior: Clip.antiAlias,
+              child: style == OemStyle.stock
+                  ? menuBody
+                  : BackdropFilter(
+                      filter: ImageFilter.blur(
+                        sigmaX: isHyperOs ? 24 : 20,
+                        sigmaY: isHyperOs ? 24 : 20,
+                      ),
+                      child: menuBody,
+                    ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final actions = <Widget>[
-      if (item.type == 'app') ...[
-        _buildPopupTile(
-          icon: Icons.info_outline_rounded,
-          label: 'App info',
-          color: primaryTextColor,
-          onTap: () {
-            _hideContextMenu();
-            LauncherService.openAppInfo(item.packageName);
-          },
-        ),
-        _buildPopupTile(
-          icon: Icons.delete_outline_rounded,
-          label: 'Uninstall',
-          color: destructiveColor,
-          onTap: () {
-            _hideContextMenu();
-            LauncherService.uninstallApp(item.packageName);
-          },
-        ),
-        _buildPopupTile(
-          icon: Icons.close_rounded,
-          label: 'Remove from Home',
-          color: secondaryTextColor,
-          onTap: () {
-            _hideContextMenu();
-            _removeItem(item);
-          },
-        ),
-      ] else if (item.isAnyWidget) ...[
+      if (item.isAnyWidget) ...[
         _buildPopupTile(
           icon: Icons.close_rounded,
           label: 'Remove',
@@ -3168,8 +3449,8 @@ class HomeScreenState extends State<HomeScreen>
       child: IgnorePointer(
         ignoring: _isDragging,
         child: TweenAnimationBuilder<double>(
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOutBack,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
           tween: Tween(begin: 0.0, end: 1.0),
           builder: (context, anim, child) {
             return Transform.scale(

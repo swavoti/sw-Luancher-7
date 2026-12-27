@@ -357,7 +357,17 @@ class WidgetHostController extends ChangeNotifier {
       <int, WidgetCapabilities>{};
   final Map<int, (int, int)> _lastSentSizeDp = <int, (int, int)>{};
   final Map<int, Timer> _sizeDebounceTimers = <int, Timer>{};
+  final Map<String, Future<Map<String, Uint8List>>> _inflightPackagePreviews =
+      <String, Future<Map<String, Uint8List>>>{};
+  final Set<String> _loadedPreviewPackages = <String>{};
   bool _catalogBudgetingInProgress = false;
+  bool _backgroundPreloadStarted = false;
+
+  List<Map<String, dynamic>>? get cachedCatalog =>
+      LauncherService.cachedWidgets;
+
+  bool hasLoadedPackagePreviews(String packageName) =>
+      _loadedPreviewPackages.contains(packageName);
 
   int get currentCachedBytes => _byteCache.currentBytes;
 
@@ -407,10 +417,84 @@ class WidgetHostController extends ChangeNotifier {
     return raw;
   }
 
+  /// Preloads widget catalog metadata immediately (~10ms) and warms up
+  /// package previews incrementally in the background when not in lightweight mode.
+  Future<List<Map<String, dynamic>>> preloadCatalog() async {
+    final widgets = await LauncherService.getAllWidgets(includePreviews: false);
+    if (widgets.isNotEmpty &&
+        !LightweightMode.isEnabled &&
+        !_backgroundPreloadStarted) {
+      _backgroundPreloadStarted = true;
+      unawaited(_preloadPackagePreviewsInBackground(widgets));
+    }
+    return widgets;
+  }
+
+  Future<void> _preloadPackagePreviewsInBackground(
+    List<Map<String, dynamic>> widgets,
+  ) async {
+    final packages = <String>[];
+    final seen = <String>{};
+    for (final w in widgets) {
+      final pkg = w['providerPackage'] as String? ?? '';
+      if (pkg.isNotEmpty && seen.add(pkg)) {
+        packages.add(pkg);
+      }
+    }
+    for (final pkg in packages) {
+      if (_loadedPreviewPackages.contains(pkg)) continue;
+      await loadPreviewsForPackage(pkg);
+      await Future<void>.delayed(const Duration(milliseconds: 24));
+    }
+  }
+
+  /// Loads and caches widget preview images for [packageName] on demand.
+  Future<Map<String, Uint8List>> loadPreviewsForPackage(String packageName) {
+    if (packageName.isEmpty) return Future.value(const {});
+    final inflight = _inflightPackagePreviews[packageName];
+    if (inflight != null) return inflight;
+
+    final future = () async {
+      try {
+        final rawMap = await LauncherService.getWidgetPreviewsForPackage(
+          packageName,
+          maxSize: LightweightMode.isEnabled ? 240 : 340,
+        );
+        final result = <String, Uint8List>{};
+        for (final entry in rawMap.entries) {
+          final cls = entry.key;
+          final key = 'prev:$packageName/$cls';
+          final existing = _byteCache.get(key);
+          if (existing != null) {
+            result[cls] = existing;
+            continue;
+          }
+          final compact = await _memoryIsolate.compressBytes(
+            entry.value,
+            maxWidth: LightweightMode.isEnabled ? 220 : 320,
+            maxHeight: LightweightMode.isEnabled ? 180 : 240,
+          );
+          final finalBytes = compact ?? entry.value;
+          _byteCache.put(key, finalBytes);
+          result[cls] = finalBytes;
+        }
+        _loadedPreviewPackages.add(packageName);
+        return result;
+      } catch (_) {
+        return <String, Uint8List>{};
+      } finally {
+        _inflightPackagePreviews.remove(packageName);
+      }
+    }();
+
+    _inflightPackagePreviews[packageName] = future;
+    return future;
+  }
+
   /// Loads widget catalog and compresses heavy preview images in the background
   /// Dart Isolate so the picker and home screen stay within the RAM budget.
   Future<List<Map<String, dynamic>>> getBudgetedCatalog() async {
-    final widgets = await LauncherService.getAllWidgets();
+    final widgets = await preloadCatalog();
     if (!_catalogBudgetingInProgress && widgets.isNotEmpty) {
       _catalogBudgetingInProgress = true;
       unawaited(_budgetCatalogPreviewsInBackground(widgets));

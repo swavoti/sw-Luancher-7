@@ -117,6 +117,16 @@ abstract class SubLauncherActivity : FlutterActivity() {
                             runOnUiThread { result.success(bytes) }
                         }
                     }
+                    "getSystemWallpapers" -> {
+                        bgExecutor.execute {
+                            val paths = try {
+                                SystemWallpaperHelper.collectSystemWallpapers(this)
+                            } catch (_: Throwable) {
+                                emptyList()
+                            }
+                            runOnUiThread { result.success(paths) }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

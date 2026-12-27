@@ -58,7 +58,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
   Future<void> _loadWallpapers() async {
     try {
       final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-      final imagePaths =
+      final assetPaths =
           manifest
               .listAssets()
               .where(
@@ -71,6 +71,12 @@ class _WallpaperPageState extends State<WallpaperPage> {
               )
               .toList()
             ..sort(); // consistent order
+
+      final systemPaths = await LauncherService.getSystemWallpapers();
+      final imagePaths = <String>[
+        ...systemPaths,
+        ...assetPaths.where((p) => !systemPaths.contains(p)),
+      ];
 
       final prefs = await SharedPreferences.getInstance();
       final savedWallpaper = prefs.getString('saved_wallpaper_path');
@@ -198,82 +204,44 @@ class _WallpaperPageState extends State<WallpaperPage> {
   }
 
   void _showWallpaperGrid() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      builder: (context) {
-        return DraggableScrollableSheet(
-          initialChildSize: 0.9,
-          minChildSize: 0.5,
-          maxChildSize: 0.95,
-          expand: false,
-          builder: (context, scrollController) {
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Select Wallpaper',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
-                          color: Theme.of(context).colorScheme.onSurface,
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                    ],
-                  ),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.add_photo_alternate_outlined),
-                  title: const Text('Choose from device'),
-                  onTap: _pickWallpaperFromDevice,
-                ),
-                Expanded(
-                  child: GridView.builder(
-                    controller: scrollController,
-                    padding: const EdgeInsets.all(8.0),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          crossAxisSpacing: 8,
-                          mainAxisSpacing: 8,
-                          childAspectRatio: 9 / 16,
-                        ),
-                    itemCount: _wallpapers.length,
-                    itemBuilder: (context, index) {
-                      final path = _wallpapers[index];
-                      return GestureDetector(
-                        onTap: () {
-                          Navigator.pop(context); // Close grid
-                          _showActionSheet(path);
-                        },
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.asset(
-                            path,
-                            fit: BoxFit.cover,
-                            cacheWidth:
-                                300, // Important: heavily reduces memory & decoding time
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            );
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => _WallpapersBrowserPage(
+          wallpapers: _wallpapers,
+          onSelectWallpaper: (path) {
+            Navigator.of(context).pop();
+            _showActionSheet(path);
           },
-        );
-      },
+          onPickFromDevice: () async {
+            Navigator.of(context).pop();
+            await _pickWallpaperFromDeviceOnly();
+          },
+        ),
+      ),
     );
+  }
+
+  Future<void> _pickWallpaperFromDeviceOnly() async {
+    try {
+      final path = await LauncherService.pickWallpaperImage();
+      if (path == null || path.isEmpty) return;
+
+      final directory = await getApplicationDocumentsDirectory();
+      final savedImage = File(
+        '${directory.path}/wallpaper_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      );
+      await File(path).copy(savedImage.path);
+
+      if (mounted) {
+        _showActionSheet(savedImage.path);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not select wallpaper: $error')),
+        );
+      }
+    }
   }
 
   Future<void> _pickWallpaperFromDevice() async {
@@ -468,32 +436,29 @@ class _WallpaperPageState extends State<WallpaperPage> {
                     ],
                   ),
                   const OemSectionHeader(title: 'Customise'),
-                  OemSettingsCard(
-                    children: [
-                      ListTile(
-                        leading: Icon(
-                          Icons.photo_library_outlined,
-                          color: accent,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(
+                      children: [
+                        _buildFilledStyleActionButton(
+                          context: context,
+                          title: 'Select wallpaper',
+                          subtitle:
+                              'Browse system, featured & built-in wallpapers',
+                          painter: const _ColorfulWallpaperIconPainter(),
+                          onTap: _showWallpaperGrid,
                         ),
-                        title: const Text('Change Wallpaper'),
-                        subtitle: const Text(
-                          'Browse built-in wallpapers or pick from device',
+                        const SizedBox(height: 12),
+                        _buildFilledStyleActionButton(
+                          context: context,
+                          title: 'Edit app icons',
+                          subtitle:
+                              'Change icon shape, icon pack & themed icons',
+                          painter: const _ColorfulAppIconsPainter(),
+                          onTap: () => LauncherService.openEditIconsActivity(),
                         ),
-                        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                        onTap: _showWallpaperGrid,
-                      ),
-                      ListTile(
-                        leading: Icon(Icons.palette_outlined, color: accent),
-                        title: const Text('Edit App Icons'),
-                        subtitle: const Text(
-                          'Change icon shape, icon pack, and themed icons',
-                        ),
-                        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                        onTap: () {
-                          LauncherService.openEditIconsActivity();
-                        },
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -1122,5 +1087,505 @@ class _WallpaperPageState extends State<WallpaperPage> {
       return Icons.shopping_bag_rounded;
     }
     return null;
+  }
+
+  Widget _buildFilledStyleActionButton({
+    required BuildContext context,
+    required String title,
+    required String subtitle,
+    required CustomPainter painter,
+    required VoidCallback onTap,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final oem = OemStyleService.instance;
+    final fillColor = oem.cardColor(context);
+    final radius = oem.cardBorderRadius;
+
+    return Material(
+      color: fillColor,
+      borderRadius: BorderRadius.circular(radius),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(radius),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: CustomPaint(painter: painter),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: cs.onSurfaceVariant,
+                size: 24,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ColorfulWallpaperIconPainter extends CustomPainter {
+  const _ColorfulWallpaperIconPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 64.0;
+    final bgRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(6 * s, 6 * s, 52 * s, 52 * s),
+      Radius.circular(14 * s),
+    );
+    final skyPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF5C6BC0), Color(0xFF42A5F5), Color(0xFF80DEEA)],
+      ).createShader(bgRect.outerRect);
+    canvas.save();
+    canvas.clipRRect(bgRect);
+    canvas.drawRRect(bgRect, skyPaint);
+
+    // Sun
+    canvas.drawCircle(
+      Offset(44 * s, 20 * s),
+      7 * s,
+      Paint()..color = const Color(0xFFFFD54F),
+    );
+
+    // Back mountain
+    final mtn2 = Path()
+      ..moveTo(6 * s, 46 * s)
+      ..lineTo(24 * s, 26 * s)
+      ..lineTo(42 * s, 46 * s)
+      ..lineTo(58 * s, 32 * s)
+      ..lineTo(58 * s, 58 * s)
+      ..lineTo(6 * s, 58 * s)
+      ..close();
+    canvas.drawPath(
+      mtn2,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [Color(0xFF7E57C2), Color(0xFF3949AB)],
+        ).createShader(bgRect.outerRect),
+    );
+
+    // Front mountain
+    final mtn1 = Path()
+      ..moveTo(6 * s, 48 * s)
+      ..lineTo(22 * s, 31 * s)
+      ..lineTo(38 * s, 58 * s)
+      ..lineTo(6 * s, 58 * s)
+      ..close();
+    canvas.drawPath(
+      mtn1,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [Color(0xFFFF7043), Color(0xFFEC407A)],
+        ).createShader(bgRect.outerRect),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _ColorfulAppIconsPainter extends CustomPainter {
+  const _ColorfulAppIconsPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 64.0;
+    final whiteFill = Paint()..color = Colors.white.withValues(alpha: 0.92);
+
+    void drawTile(
+      Rect rect,
+      List<Color> colors,
+      void Function(Canvas, Rect) glyph,
+    ) {
+      final rr = RRect.fromRectAndRadius(rect, Radius.circular(8 * s));
+      final p = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors,
+        ).createShader(rect);
+      canvas.drawRRect(rr, p);
+      glyph(canvas, rect);
+    }
+
+    drawTile(
+      Rect.fromLTWH(6 * s, 6 * s, 24 * s, 24 * s),
+      const [Color(0xFF4FC3F7), Color(0xFF1976D2)],
+      (c, r) => c.drawCircle(r.center, 6 * s, whiteFill),
+    );
+    drawTile(
+      Rect.fromLTWH(34 * s, 6 * s, 24 * s, 24 * s),
+      const [Color(0xFFFF8A65), Color(0xFFE53935)],
+      (c, r) {
+        final tri = Path()
+          ..moveTo(46 * s, 12 * s)
+          ..lineTo(52 * s, 24 * s)
+          ..lineTo(40 * s, 24 * s)
+          ..close();
+        c.drawPath(tri, whiteFill);
+      },
+    );
+    drawTile(
+      Rect.fromLTWH(6 * s, 34 * s, 24 * s, 24 * s),
+      const [Color(0xFF69F0AE), Color(0xFF00897B)],
+      (c, r) => c.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(12 * s, 40 * s, 12 * s, 12 * s),
+          Radius.circular(3 * s),
+        ),
+        whiteFill,
+      ),
+    );
+    drawTile(
+      Rect.fromLTWH(34 * s, 34 * s, 24 * s, 24 * s),
+      const [Color(0xFFCE93D8), Color(0xFF7B1FA2)],
+      (c, r) {
+        final diamond = Path()
+          ..moveTo(46 * s, 40 * s)
+          ..lineTo(52 * s, 46 * s)
+          ..lineTo(46 * s, 52 * s)
+          ..lineTo(40 * s, 46 * s)
+          ..close();
+        c.drawPath(diamond, whiteFill);
+      },
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _WallpapersBrowserPage extends StatelessWidget {
+  final List<String> wallpapers;
+  final ValueChanged<String> onSelectWallpaper;
+  final VoidCallback onPickFromDevice;
+
+  const _WallpapersBrowserPage({
+    required this.wallpapers,
+    required this.onSelectWallpaper,
+    required this.onPickFromDevice,
+  });
+
+  Widget _buildThumb(String path, {String? badge}) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          path.startsWith('assets/')
+              ? Image.asset(path, fit: BoxFit.cover, cacheWidth: 320)
+              : Image.file(File(path), fit: BoxFit.cover, cacheWidth: 320),
+          if (badge != null)
+            Positioned(
+              right: 8,
+              bottom: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  badge,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _openFullGrid(BuildContext context, String title) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => _AllWallpapersGridPage(
+          title: title,
+          wallpapers: wallpapers,
+          onSelectWallpaper: (path) {
+            Navigator.of(context).pop();
+            onSelectWallpaper(path);
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final pageBg = isDark ? Colors.black : cs.surface;
+    final cardBg = isDark ? const Color(0xFF1C1C1E) : cs.surfaceContainerLow;
+    final featured = wallpapers.take(3).toList();
+    final graphical = wallpapers.length > 3
+        ? wallpapers.skip(3).toList()
+        : wallpapers;
+
+    Widget buildSectionCard({
+      required String title,
+      required VoidCallback onChevronTap,
+      required Widget child,
+    }) {
+      return Container(
+        margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(26),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InkWell(
+              onTap: onChevronTap,
+              borderRadius: BorderRadius.circular(12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: cs.onSurface,
+                    size: 24,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            child,
+          ],
+        ),
+      );
+    }
+
+    Widget buildGalleryIcon(IconData icon, String label) {
+      return InkWell(
+        onTap: onPickFromDevice,
+        borderRadius: BorderRadius.circular(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.1)
+                    : cs.surfaceContainerHighest,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: cs.onSurface, size: 22),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: pageBg,
+      appBar: AppBar(
+        backgroundColor: pageBg,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: Icon(Icons.arrow_back_ios_new_rounded, color: cs.onSurface),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        title: Text(
+          'Wallpapers',
+          style: TextStyle(
+            fontSize: 21,
+            fontWeight: FontWeight.w700,
+            color: cs.onSurface,
+          ),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(top: 4, bottom: 28),
+        children: [
+          if (featured.isNotEmpty)
+            buildSectionCard(
+              title: 'Featured',
+              onChevronTap: () => _openFullGrid(context, 'Featured'),
+              child: SizedBox(
+                height: 204,
+                child: Row(
+                  children: [
+                    for (var i = 0; i < featured.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 10),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => onSelectWallpaper(featured[i]),
+                          child: _buildThumb(
+                            featured[i],
+                            badge: i == 2 ? 'System' : null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          buildSectionCard(
+            title: 'Gallery',
+            onChevronTap: onPickFromDevice,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  buildGalleryIcon(Icons.access_time_rounded, 'Recent'),
+                  buildGalleryIcon(Icons.favorite_border_rounded, 'Favourites'),
+                  buildGalleryIcon(Icons.photo_library_outlined, 'Photos'),
+                  buildGalleryIcon(Icons.download_outlined, 'Download'),
+                ],
+              ),
+            ),
+          ),
+          if (graphical.isNotEmpty)
+            buildSectionCard(
+              title: 'Graphical',
+              onChevronTap: () => _openFullGrid(context, 'Graphical'),
+              child: SizedBox(
+                height: 196,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: graphical.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (context, index) {
+                    final path = graphical[index];
+                    return SizedBox(
+                      width: 104,
+                      child: GestureDetector(
+                        onTap: () => onSelectWallpaper(path),
+                        child: _buildThumb(path),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AllWallpapersGridPage extends StatelessWidget {
+  final String title;
+  final List<String> wallpapers;
+  final ValueChanged<String> onSelectWallpaper;
+
+  const _AllWallpapersGridPage({
+    required this.title,
+    required this.wallpapers,
+    required this.onSelectWallpaper,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final pageBg = isDark ? Colors.black : cs.surface;
+
+    return Scaffold(
+      backgroundColor: pageBg,
+      appBar: AppBar(
+        backgroundColor: pageBg,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: Icon(Icons.arrow_back_ios_new_rounded, color: cs.onSurface),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            color: cs.onSurface,
+          ),
+        ),
+      ),
+      body: GridView.builder(
+        padding: const EdgeInsets.all(14),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          childAspectRatio: 9 / 16,
+        ),
+        itemCount: wallpapers.length,
+        itemBuilder: (context, index) {
+          final path = wallpapers[index];
+          return GestureDetector(
+            onTap: () => onSelectWallpaper(path),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: path.startsWith('assets/')
+                  ? Image.asset(path, fit: BoxFit.cover, cacheWidth: 320)
+                  : Image.file(File(path), fit: BoxFit.cover, cacheWidth: 320),
+            ),
+          );
+        },
+      ),
+    );
   }
 }

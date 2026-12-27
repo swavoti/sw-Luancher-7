@@ -1474,150 +1474,196 @@ class _AppDrawerItemState extends State<_AppDrawerItem>
     final app = widget.app;
     final oem = OemStyleService.instance;
     final style = oem.effectiveStyle;
+    final shortcutsFuture = LauncherService.getAppShortcuts(app.packageName);
 
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final cs = Theme.of(ctx).colorScheme;
-        final accent = oem.accentColor(ctx);
         final menuRadius = oem.menuBorderRadius;
+        final bool isOneUi = style.isOneUi;
+        final Color titleColor = isOneUi ? Colors.white : cs.onSurface;
+        final Color dividerClr = isOneUi
+            ? Colors.white.withValues(alpha: 0.14)
+            : oem.dividerColor(ctx);
 
-        Widget buildActionRow({
+        Widget buildFooterBtn({
           required IconData icon,
-          required Color iconColor,
           required String label,
-          Color? textColor,
+          required Color color,
           required VoidCallback onTap,
         }) {
-          if (style.isStock) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-              child: ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                leading: Icon(icon, color: iconColor),
-                title: Text(
-                  label,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w500,
-                    color: textColor ?? cs.onSurface,
-                  ),
-                ),
-                onTap: onTap,
-              ),
-            );
-          }
-          return InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(style.isOneUi ? 16 : 12),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: 20,
-                vertical: style.isOneUi ? 14 : 12,
-              ),
-              child: Row(
-                children: [
-                  Icon(icon, size: 22, color: iconColor),
-                  const SizedBox(width: 14),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: style.isOneUi ? 15.5 : 15,
-                      fontWeight: FontWeight.w500,
-                      color: textColor ?? cs.onSurface,
+          return Expanded(
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 21, color: color),
+                    const SizedBox(height: 5),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: color,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
         }
 
-        final content = Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (style.isStock) ...[
-              const SizedBox(height: 10),
-              Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: cs.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(height: 16),
-            ] else
-              const SizedBox(height: 18),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: [
-                  IconShapeClipper(
-                    shape: widget.iconShape,
-                    size: 44,
-                    child: _icon != null
-                        ? Image.memory(
-                            _icon!,
-                            width: 44,
-                            height: 44,
-                            fit: BoxFit.cover,
-                            cacheWidth: 132,
-                          )
-                        : _AppPlaceholder(name: app.name, size: 44),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Text(
-                      app.name,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 16,
-                        color: cs.onSurface,
+        final content = FutureBuilder<List<Map<String, dynamic>>>(
+          future: shortcutsFuture,
+          initialData: LauncherService.getCachedAppShortcuts(app.packageName),
+          builder: (context, snapshot) {
+            final shortcuts = snapshot.data ?? const <Map<String, dynamic>>[];
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(40, 14, 10, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          app.name,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 16,
+                            color: titleColor,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                      IconButton(
+                        icon: Icon(
+                          Icons.info_outline_rounded,
+                          size: 20,
+                          color: titleColor.withValues(alpha: 0.9),
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        tooltip: 'App Info',
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          LauncherService.openAppInfo(app.packageName);
+                        },
+                      ),
+                    ],
                   ),
+                ),
+                if (shortcuts.isNotEmpty) ...[
+                  for (final sc in shortcuts)
+                    InkWell(
+                      onTap: () {
+                        final scId = sc['id'] as String? ?? '';
+                        Navigator.pop(ctx);
+                        LauncherService.launchAppShortcut(
+                          app.packageName,
+                          scId,
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 9,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.92),
+                                shape: BoxShape.circle,
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              alignment: Alignment.center,
+                              child: sc['icon'] is Uint8List
+                                  ? Image.memory(
+                                      sc['icon'] as Uint8List,
+                                      width: 24,
+                                      height: 24,
+                                      fit: BoxFit.contain,
+                                    )
+                                  : const Icon(
+                                      Icons.bolt_rounded,
+                                      size: 18,
+                                      color: Colors.black87,
+                                    ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                sc['shortLabel'] as String? ?? '',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w400,
+                                  color: titleColor,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
                 ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            Divider(height: 1, color: oem.dividerColor(ctx)),
-            const SizedBox(height: 6),
-            buildActionRow(
-              icon: Icons.launch_rounded,
-              iconColor: accent,
-              label: 'Open',
-              onTap: () {
-                Navigator.pop(ctx);
-                widget.onAppLaunched?.call(app.packageName);
-                AppLockService.launchApp(context, app.packageName);
-              },
-            ),
-            buildActionRow(
-              icon: Icons.info_outline_rounded,
-              iconColor: accent,
-              label: 'App Info',
-              onTap: () {
-                Navigator.pop(ctx);
-                LauncherService.openAppInfo(app.packageName);
-              },
-            ),
-            buildActionRow(
-              icon: Icons.delete_outline_rounded,
-              iconColor: cs.error,
-              label: 'Uninstall',
-              textColor: cs.error,
-              onTap: () {
-                Navigator.pop(ctx);
-                LauncherService.uninstallApp(app.packageName);
-              },
-            ),
-            SizedBox(height: style.isStock ? 14 : 10),
-          ],
+                Divider(height: 1, thickness: 0.8, color: dividerClr),
+                Container(
+                  color: Colors.black.withValues(alpha: 0.18),
+                  child: Row(
+                    children: [
+                      buildFooterBtn(
+                        icon: Icons.launch_rounded,
+                        label: 'Open',
+                        color: titleColor,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          widget.onAppLaunched?.call(app.packageName);
+                          AppLockService.launchApp(context, app.packageName);
+                        },
+                      ),
+                      buildFooterBtn(
+                        icon: Icons.info_outline_rounded,
+                        label: 'App Info',
+                        color: titleColor,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          LauncherService.openAppInfo(app.packageName);
+                        },
+                      ),
+                      buildFooterBtn(
+                        icon: Icons.remove_circle_outline_rounded,
+                        label: 'Uninstall',
+                        color: titleColor,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          LauncherService.uninstallApp(app.packageName);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         );
 
         if (style.isHyperOs) {

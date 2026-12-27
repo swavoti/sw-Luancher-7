@@ -175,15 +175,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (!pendingSubActivityReload && getNavBoolPref("keep_launcher_warm", true)) {
-            LauncherKeepAliveService.start(this)
-        }
     }
 
     override fun onPause() {
-        if (!pendingSubActivityReload && getNavBoolPref("keep_launcher_warm", true)) {
-            LauncherKeepAliveService.start(this)
-        }
         super.onPause()
     }
 
@@ -199,7 +193,6 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        LauncherKeepAliveService.stop(this)
         val returningFromApp = wasStoppedInBackground && !pendingSubActivityReload
         wasStoppedInBackground = false
         val needsReload = pendingSubActivityReload
@@ -233,7 +226,6 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         setIntent(intent)
         super.onNewIntent(intent)
-        LauncherKeepAliveService.stop(this)
         if (getNavBoolPref("gesture_nav_contract", false)) {
             fulfillGestureNavContract(intent)
         }
@@ -758,12 +750,6 @@ class MainActivity : FlutterActivity() {
                         try {
                             val intent = packageManager.getLaunchIntentForPackage(packageName)
                             if (intent != null) {
-                                // Start Play-Store-compliant keep-alive while in foreground
-                                // (defaults to true so MainActivity is never killed while in an app).
-                                if (getNavBoolPref("keep_launcher_warm", true)) {
-                                    LauncherKeepAliveService.start(this)
-                                }
-
                                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
                                 if (splitScreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                                     intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
@@ -1295,6 +1281,76 @@ class MainActivity : FlutterActivity() {
                     val manufacturer = (Build.MANUFACTURER ?: "").trim().lowercase()
                     val brand = (Build.BRAND ?: "").trim().lowercase()
                     result.success(if (manufacturer.isNotEmpty()) manufacturer else brand)
+                }
+                "getSystemWallpapers" -> {
+                    backgroundExecutor.execute {
+                        val paths = try {
+                            SystemWallpaperHelper.collectSystemWallpapers(this)
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
+                        runOnUiThread { result.success(paths) }
+                    }
+                }
+                "getAppShortcuts" -> {
+                    val targetPkg = call.argument<String>("packageName") ?: ""
+                    backgroundExecutor.execute {
+                        val shortcutsList = mutableListOf<Map<String, Any>>()
+                        try {
+                            if (targetPkg.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                                val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.content.pm.LauncherApps
+                                if (launcherApps != null && launcherApps.hasShortcutHostPermission()) {
+                                    val query = android.content.pm.LauncherApps.ShortcutQuery().apply {
+                                        setPackage(targetPkg)
+                                        setQueryFlags(
+                                            android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                                                android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                                                android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+                                        )
+                                    }
+                                    val shortcuts = launcherApps.getShortcuts(query, android.os.Process.myUserHandle())
+                                    if (shortcuts != null) {
+                                        val sorted = shortcuts
+                                            .filter { it.isEnabled }
+                                            .sortedWith(compareBy<android.content.pm.ShortcutInfo> { !it.isDeclaredInManifest }.thenBy { it.rank })
+                                            .take(4)
+                                        for (sc in sorted) {
+                                            val scMap = mutableMapOf<String, Any>()
+                                            scMap["id"] = sc.id
+                                            scMap["packageName"] = sc.`package`
+                                            scMap["shortLabel"] = (sc.shortLabel ?: sc.longLabel ?: sc.id).toString()
+                                            scMap["longLabel"] = (sc.longLabel ?: sc.shortLabel ?: sc.id).toString()
+                                            val iconDrawable = try {
+                                                launcherApps.getShortcutIconDrawable(sc, resources.displayMetrics.densityDpi)
+                                            } catch (_: Throwable) { null }
+                                            if (iconDrawable != null) {
+                                                try {
+                                                    scMap["icon"] = drawableToByteArray(iconDrawable, maxSize = 96)
+                                                } catch (_: Throwable) {}
+                                            }
+                                            shortcutsList.add(scMap)
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                        runOnUiThread { result.success(shortcutsList) }
+                    }
+                }
+                "launchAppShortcut" -> {
+                    val pkg = call.argument<String>("packageName") ?: ""
+                    val shortcutId = call.argument<String>("shortcutId") ?: ""
+                    var launched = false
+                    try {
+                        if (pkg.isNotEmpty() && shortcutId.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                            val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.content.pm.LauncherApps
+                            if (launcherApps != null && launcherApps.hasShortcutHostPermission()) {
+                                launcherApps.startShortcut(pkg, shortcutId, null, null, android.os.Process.myUserHandle())
+                                launched = true
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                    result.success(launched)
                 }
                 "openGoogleLens" -> {
                     val candidates = mutableListOf<Intent>()

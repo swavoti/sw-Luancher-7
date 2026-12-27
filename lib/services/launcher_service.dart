@@ -938,6 +938,66 @@ class LauncherService {
     }
   }
 
+  static final Map<String, List<Map<String, dynamic>>> _shortcutCache = {};
+
+  static Future<List<String>> getSystemWallpapers() async {
+    try {
+      final List<dynamic>? paths = await _systemChannel.invokeMethod(
+        'getSystemWallpapers',
+      );
+      if (paths == null) return const [];
+      return paths.whereType<String>().where((p) => p.isNotEmpty).toList();
+    } catch (e) {
+      debugPrint('Error getting system wallpapers: $e');
+      return const [];
+    }
+  }
+
+  static List<Map<String, dynamic>>? getCachedAppShortcuts(String packageName) {
+    return _shortcutCache[packageName];
+  }
+
+  static Future<List<Map<String, dynamic>>> getAppShortcuts(
+    String packageName,
+  ) async {
+    if (packageName.isEmpty) return const [];
+    final cached = _shortcutCache[packageName];
+    if (cached != null) return cached;
+    try {
+      final List<dynamic>? raw = await _systemChannel.invokeMethod(
+        'getAppShortcuts',
+        {'packageName': packageName},
+      );
+      if (raw == null) return const [];
+      final parsed = raw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      _shortcutCache[packageName] = parsed;
+      return parsed;
+    } catch (e) {
+      debugPrint('Error getting app shortcuts for $packageName: $e');
+      return const [];
+    }
+  }
+
+  static Future<bool> launchAppShortcut(
+    String packageName,
+    String shortcutId,
+  ) async {
+    if (packageName.isEmpty || shortcutId.isEmpty) return false;
+    try {
+      return await _systemChannel.invokeMethod<bool>('launchAppShortcut', {
+            'packageName': packageName,
+            'shortcutId': shortcutId,
+          }) ??
+          false;
+    } catch (e) {
+      debugPrint('Error launching app shortcut: $e');
+      return false;
+    }
+  }
+
   // Notifications Stream
   static Stream<Map<String, int>> get notificationsStream {
     return _notificationChannel.receiveBroadcastStream().map((event) {
