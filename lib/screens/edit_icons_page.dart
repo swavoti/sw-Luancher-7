@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:swavoti/widgets/oem_svg_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:installed_apps/installed_apps.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -432,7 +433,10 @@ class _EditIconsPageState extends State<EditIconsPage> {
               }
             },
           ),
-          title: const Text('Edit App Icons'),
+          title: const OemHeaderTitle(
+            title: 'Edit App Icons',
+            icon: OemSvgIconKind.editIcons,
+          ),
           backgroundColor: colors.surface,
           surfaceTintColor: Colors.transparent,
         ),

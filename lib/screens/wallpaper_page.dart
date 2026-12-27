@@ -12,6 +12,7 @@ import 'package:swavoti/services/launcher_service.dart';
 import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/services/weather_service.dart';
 import 'package:swavoti/widgets/icon_shape_clipper.dart';
+import 'package:swavoti/widgets/oem_svg_icons.dart';
 import 'package:swavoti/widgets/weather_icon.dart';
 
 class WallpaperPage extends StatefulWidget {
@@ -223,14 +224,14 @@ class _WallpaperPageState extends State<WallpaperPage> {
 
   Future<void> _pickWallpaperFromDeviceOnly() async {
     try {
-      final path = await LauncherService.pickWallpaperImage();
-      if (path == null || path.isEmpty) return;
+      final bytes = await LauncherService.pickWallpaperImage();
+      if (bytes == null || bytes.isEmpty) return;
 
-      final directory = await getApplicationDocumentsDirectory();
+      final directory = await getApplicationSupportDirectory();
       final savedImage = File(
         '${directory.path}/wallpaper_${DateTime.now().millisecondsSinceEpoch}.jpg',
       );
-      await File(path).copy(savedImage.path);
+      await savedImage.writeAsBytes(bytes);
 
       if (mounted) {
         _showActionSheet(savedImage.path);
@@ -381,7 +382,10 @@ class _WallpaperPageState extends State<WallpaperPage> {
               }
             },
           ),
-          title: const Text('Wallpapers & style'),
+          title: const OemHeaderTitle(
+            title: 'Wallpapers & style',
+            icon: OemSvgIconKind.wallpaper,
+          ),
           backgroundColor: Colors.transparent,
           elevation: 0,
         ),

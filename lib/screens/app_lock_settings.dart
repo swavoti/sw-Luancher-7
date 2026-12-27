@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:swavoti/widgets/oem_svg_icons.dart';
 import 'package:swavoti/screens/app_lock_pin_screen.dart';
 import 'package:swavoti/services/app_lock_service.dart';
 import 'package:swavoti/services/launcher_service.dart';
@@ -94,7 +95,10 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
       appBar: AppBar(
         backgroundColor: colors.surface,
         surfaceTintColor: Colors.transparent,
-        title: const Text('App Lock settings'),
+        title: const OemHeaderTitle(
+          title: 'App Lock settings',
+          icon: OemSvgIconKind.security,
+        ),
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),

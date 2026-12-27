@@ -2224,6 +2224,7 @@ class HomeScreenState extends State<HomeScreen>
         onExitEdit: () => setState(() => _editingWidgetId = null),
         onResetSize: () => _resetWidgetSize(item),
       );
+    }
     final bool isDock = item.page == -1;
     final double maxByWidth =
         (cellWidth * (isDock ? 0.68 : 0.70)).clamp(58.0, 68.0);

@@ -8,6 +8,7 @@ import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/screens/navigations-style.demo.dart';
 import 'package:swavoti/screens/search_settings.dart';
 import 'package:swavoti/screens/app_lock_screen.dart';
+import 'package:swavoti/widgets/oem_svg_icons.dart';
 
 class _OemLeadingIcon extends StatelessWidget {
   final IconData icon;
@@ -217,7 +218,10 @@ class _HomeSettingsState extends State<HomeSettings> {
                 icon: const Icon(Icons.arrow_back_rounded),
                 onPressed: _handleBack,
               ),
-              title: const Text('Home Settings'),
+              title: const OemHeaderTitle(
+                title: 'Home Settings',
+                icon: OemSvgIconKind.homeSettings,
+              ),
               backgroundColor: Colors.transparent,
               elevation: 0,
             ),
@@ -230,13 +234,13 @@ class _HomeSettingsState extends State<HomeSettings> {
                       OemSettingsCard(
                         children: [
                           _buildCategoryTile(
-                            icon: Icons.style_outlined,
+                            svgIcon: OemSvgIconKind.oemStyle,
                             title: 'OEM Style',
                             subtitle: _oemOverrideLabel(oem),
                             onTap: _showOemStylePicker,
                           ),
                           _buildCategoryTile(
-                            icon: Icons.palette_outlined,
+                            svgIcon: OemSvgIconKind.appearance,
                             title: 'Appearance',
                             subtitle:
                                 'Dynamic theming, wallpapers, and icon styling',
@@ -250,14 +254,14 @@ class _HomeSettingsState extends State<HomeSettings> {
                             ),
                           ),
                           _buildCategoryTile(
-                            icon: Icons.wallpaper_outlined,
+                            svgIcon: OemSvgIconKind.wallpaper,
                             title: 'Wallpaper & style',
                             subtitle: 'Choose wallpaper and lock screen preview',
                             onTap: () =>
                                 Navigator.of(context).pushNamed('/wallpaper'),
                           ),
                           _buildCategoryTile(
-                            icon: Icons.apps_outage_outlined,
+                            svgIcon: OemSvgIconKind.editIcons,
                             title: 'Edit App Icons',
                             subtitle:
                                 'Icon shape, icon pack, and themed icons',
@@ -269,7 +273,7 @@ class _HomeSettingsState extends State<HomeSettings> {
                       OemSettingsCard(
                         children: [
                           _buildCategoryTile(
-                            icon: Icons.home_outlined,
+                            svgIcon: OemSvgIconKind.homeScreen,
                             title: 'Home screen',
                             subtitle: 'Widget, layout, and grid settings',
                             onTap: () => Navigator.push(
@@ -282,7 +286,7 @@ class _HomeSettingsState extends State<HomeSettings> {
                             ),
                           ),
                           _buildCategoryTile(
-                            icon: Icons.search_rounded,
+                            svgIcon: OemSvgIconKind.search,
                             title: 'Search Settings',
                             subtitle:
                                 'Search bar appearance and browser choices',
@@ -299,7 +303,7 @@ class _HomeSettingsState extends State<HomeSettings> {
                       OemSettingsCard(
                         children: [
                           _buildCategoryTile(
-                            icon: Icons.apps_rounded,
+                            svgIcon: OemSvgIconKind.appDrawer,
                             title: 'App Drawer',
                             subtitle:
                                 'Scroll style (Horizontal Swipe vs Vertical A–Z) & visuals',
@@ -318,7 +322,7 @@ class _HomeSettingsState extends State<HomeSettings> {
                       OemSettingsCard(
                         children: [
                           _buildCategoryTile(
-                            icon: Icons.swipe_up_rounded,
+                            svgIcon: OemSvgIconKind.gestures,
                             title: 'Navigation & Gestures',
                             subtitle:
                                 'Close-app animations, NavContract & experimental blur',
@@ -339,7 +343,7 @@ class _HomeSettingsState extends State<HomeSettings> {
                       OemSettingsCard(
                         children: [
                           _buildCategoryTile(
-                            icon: Icons.shield_outlined,
+                            svgIcon: OemSvgIconKind.security,
                             title: 'Apps & privacy',
                             subtitle:
                                 'App badges, hidden apps, and App Lock',
@@ -358,7 +362,7 @@ class _HomeSettingsState extends State<HomeSettings> {
                       OemSettingsCard(
                         children: [
                           _buildCategoryTile(
-                            icon: Icons.tune_rounded,
+                            svgIcon: OemSvgIconKind.performance,
                             title: 'Performance',
                             subtitle: 'Memory and loading preferences',
                             onTap: () => Navigator.push(
@@ -372,7 +376,7 @@ class _HomeSettingsState extends State<HomeSettings> {
                           ),
                           if (!_isDefaultLauncher)
                             _buildCategoryTile(
-                              icon: Icons.home_work_outlined,
+                              svgIcon: OemSvgIconKind.defaultHome,
                               title: 'Set as Default Home App',
                               subtitle: 'Unlock the full launcher experience',
                               onTap: LauncherService.openDefaultLauncherSettings,
@@ -383,7 +387,10 @@ class _HomeSettingsState extends State<HomeSettings> {
                       const OemSettingsCard(
                         children: [
                           ListTile(
-                            leading: _OemLeadingIcon(Icons.info_outline),
+                            leading: OemSvgIcon(
+                              kind: OemSvgIconKind.about,
+                              size: 38,
+                            ),
                             title: Text('Go Launcher 7'),
                             subtitle: Text(
                               'Version 1.0.0 · co.za.launcher3.swavoti',
@@ -400,13 +407,13 @@ class _HomeSettingsState extends State<HomeSettings> {
   }
 
   Widget _buildCategoryTile({
-    required IconData icon,
+    required OemSvgIconKind svgIcon,
     required String title,
     required String subtitle,
     required VoidCallback onTap,
   }) {
     return ListTile(
-      leading: _OemLeadingIcon(icon),
+      leading: OemSvgIcon(kind: svgIcon, size: 38),
       title: Text(title),
       subtitle: Text(subtitle),
       trailing: const Icon(Icons.arrow_forward_ios, size: 16),
@@ -477,7 +484,10 @@ class _HomeScreenSettingsSubscreenState
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
-        title: const Text('Home screen'),
+        title: const OemHeaderTitle(
+          title: 'Home screen',
+          icon: OemSvgIconKind.homeScreen,
+        ),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
@@ -591,7 +601,10 @@ class _AppDrawerSettingsScreenState extends State<AppDrawerSettingsScreen> {
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(
-        title: const Text('App Drawer'),
+        title: const OemHeaderTitle(
+          title: 'App Drawer',
+          icon: OemSvgIconKind.appDrawer,
+        ),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
@@ -1073,7 +1086,10 @@ class _AppsPrivacySettingsSubscreenState
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
-        title: const Text('Apps & privacy'),
+        title: const OemHeaderTitle(
+          title: 'Apps & privacy',
+          icon: OemSvgIconKind.security,
+        ),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
@@ -1192,7 +1208,10 @@ class _AppearanceSettingsSubscreenState
         return Scaffold(
           backgroundColor: Theme.of(context).colorScheme.surface,
           appBar: AppBar(
-            title: const Text('Appearance'),
+            title: const OemHeaderTitle(
+              title: 'Appearance',
+              icon: OemSvgIconKind.appearance,
+            ),
             backgroundColor: Colors.transparent,
             elevation: 0,
           ),
@@ -1337,7 +1356,10 @@ class _PerformanceSettingsSubscreenState
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
-        title: const Text('Performance'),
+        title: const OemHeaderTitle(
+          title: 'Performance',
+          icon: OemSvgIconKind.performance,
+        ),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
@@ -1467,7 +1489,10 @@ class _NavigationGesturesSettingsSubscreenState
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(
-        title: const Text('Navigation & Gestures'),
+        title: const OemHeaderTitle(
+          title: 'Navigation & Gestures',
+          icon: OemSvgIconKind.gestures,
+        ),
         backgroundColor: cs.surface,
         surfaceTintColor: Colors.transparent,
         actions: [

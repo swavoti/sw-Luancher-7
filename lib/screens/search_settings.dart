@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:swavoti/widgets/oem_svg_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:swavoti/services/oem_style_service.dart';
 import 'package:swavoti/widgets/search_widget.dart';
@@ -65,7 +66,10 @@ class _SearchSettingsScreenState extends State<SearchSettingsScreen> {
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(
-        title: const Text('Search Bar Settings'),
+        title: const OemHeaderTitle(
+          title: 'Search Bar Settings',
+          icon: OemSvgIconKind.search,
+        ),
         backgroundColor: cs.surface,
         surfaceTintColor: Colors.transparent,
       ),
